@@ -402,6 +402,7 @@ def workspace_response(payload,*,compressed=False,request_started=None):
             decoded_bytes=len(raw),wire_bytes=len(result.body),serialization_ms=(time.monotonic()-started)*1000,
             request_ms=(time.monotonic()-request_started)*1000 if request_started is not None else None)),flush=True)
     result.headers['x-pocket-workspace-contract']='demo-v1'
+    result.headers['x-pocket-dashboard-wire-bytes']=str(len(result.body))
     result.headers['x-pocket-workspace-sha256']=digest
     result.headers['x-pocket-workspace-bytes']=str(len(raw))
     result.headers['cache-control']='no-store, no-transform'
@@ -435,6 +436,7 @@ def favorites_research_response(payload,*,compressed=False):
     if len(result.body)>2097152:
         raise HTTPException(503,'Favorites research requires compressed transport')
     result.headers['x-pocket-favorites-research-contract']='demo-v1'
+    result.headers['x-pocket-dashboard-wire-bytes']=str(len(result.body))
     result.headers['x-pocket-workspace-sha256']=digest
     result.headers['x-pocket-workspace-bytes']=str(len(raw))
     result.headers['cache-control']='no-store, no-transform'

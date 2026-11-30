@@ -21,8 +21,16 @@ async function boundedBody(stream,max){
 // Only the owner-authenticated API can opt its workspace into this path.
 // Keep large snapshots as bytes: reparsing and serializing them here can exceed
 // the edge CPU budget even though the API already produced the contract.
-function boundedResponse(stream,max,complete){
+function boundedResponse(stream,max,complete,declaredLength=null){
  if(!stream){complete();return null}
+ // Cloudflare's native stream enforces BOTH overflow and premature EOF without
+ // invoking JavaScript for each chunk. Keep the counted fallback for origins
+ // without a length and test runtimes without this Workers-specific primitive.
+ if(typeof globalThis.FixedLengthStream==='function'&&/^(?:0|[1-9][0-9]{0,7})$/.test(declaredLength||'')&&Number(declaredLength)<=max){
+  const {readable,writable}=new globalThis.FixedLengthStream(Number(declaredLength));
+  stream.pipeTo(writable).then(complete,complete);
+  return readable;
+ }
  const reader=stream.getReader();let length=0;
  return new ReadableStream({
   async pull(controller){
@@ -180,6 +188,9 @@ export async function proxyAuth(request,env,{fetcher=fetch,timeoutMs=8000}={}){
  const readOnlySetup=demo&&['/api/demo/connection','/api/demo/paper-connection'].includes(url.pathname)||liveBots&&['/api/live/connection','/api/live/preflight','/api/live/onboarding'].includes(url.pathname);
  const shadowWorkspace=method==='GET'&&url.pathname==='/api/demo/shadow/workspace';
  const favoritesResearch=method==='GET'&&url.pathname==='/api/demo/shadow/research-folder/favorites';
+ // The dashboard envelope is already compressed at the API. Request identity
+ // HTTP transport so the edge need not decompress/recompress it a second time.
+ if(shadowWorkspace||favoritesResearch)headers.set('accept-encoding','identity');
  if((shadowWorkspace||favoritesResearch)&&request.headers.get('x-pocket-workspace-encoding')==='gzip-base64-v1')headers.set('x-pocket-workspace-encoding','gzip-base64-v1');
  let streaming=false;
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),shadowWorkspace?Math.max(timeoutMs,45000):readOnlySetup?Math.max(timeoutMs,30000):timeoutMs);
@@ -205,7 +216,8 @@ export async function proxyAuth(request,env,{fetcher=fetch,timeoutMs=8000}={}){
    if(upstream.status!==200||!/^application\/json(?:\s*;|$)/i.test(upstream.headers.get('content-type')||''))throw Error('invalid response');
    if(favoritesResearch&&upstream.headers.get('x-pocket-favorites-research-contract')==='demo-v1'){
     const limit=2097152;
-    if(Number(upstream.headers.get('content-length'))>limit){await upstream.body?.cancel();throw new RangeError('body limit')}
+    const length=upstream.headers.get('x-pocket-dashboard-wire-bytes')||upstream.headers.get('content-length');
+    if(Number(length)>limit){await upstream.body?.cancel();throw new RangeError('body limit')}
     const streamHeaders={...BASE_HEADERS,'content-type':'application/json','cache-control':'no-store, no-transform'};
     if(upstream.headers.get('x-pocket-workspace-encoding')==='gzip-base64-v1')streamHeaders['x-pocket-workspace-encoding']='gzip-base64-v1';
     const digest=upstream.headers.get('x-pocket-workspace-sha256'),bytes=upstream.headers.get('x-pocket-workspace-bytes');
@@ -213,11 +225,12 @@ export async function proxyAuth(request,env,{fetcher=fetch,timeoutMs=8000}={}){
      streamHeaders['x-pocket-workspace-sha256']=digest;streamHeaders['x-pocket-workspace-bytes']=bytes;
     }
     streaming=true;
-    return new Response(boundedResponse(upstream.body,limit,()=>clearTimeout(timer)),
-     {status:200,headers:streamHeaders});
+    return new Response(boundedResponse(upstream.body,limit,()=>clearTimeout(timer),length),
+     {status:200,headers:streamHeaders,encodeBody:'manual'});
    }
    if(shadowWorkspace&&upstream.headers.get('x-pocket-workspace-contract')==='demo-v1'){
-    if(Number(upstream.headers.get('content-length'))>8388608){await upstream.body?.cancel();throw new RangeError('body limit')}
+    const length=upstream.headers.get('x-pocket-dashboard-wire-bytes')||upstream.headers.get('content-length');
+    if(Number(length)>8388608){await upstream.body?.cancel();throw new RangeError('body limit')}
     const streamHeaders={...BASE_HEADERS,'content-type':'application/json','cache-control':'no-store, no-transform'};
     if(upstream.headers.get('x-pocket-workspace-encoding')==='gzip-base64-v1')streamHeaders['x-pocket-workspace-encoding']='gzip-base64-v1';
     const digest=upstream.headers.get('x-pocket-workspace-sha256'),bytes=upstream.headers.get('x-pocket-workspace-bytes');
@@ -225,8 +238,8 @@ export async function proxyAuth(request,env,{fetcher=fetch,timeoutMs=8000}={}){
      streamHeaders['x-pocket-workspace-sha256']=digest;streamHeaders['x-pocket-workspace-bytes']=bytes;
     }
     streaming=true;
-    return new Response(boundedResponse(upstream.body,8388608,()=>clearTimeout(timer)),
-     {status:200,headers:streamHeaders});
+    return new Response(boundedResponse(upstream.body,8388608,()=>clearTimeout(timer),length),
+     {status:200,headers:streamHeaders,encodeBody:'manual'});
    }
    const text=new TextDecoder().decode(await boundedBody(upstream.body,shadowWorkspace?8388608:(demo||liveBots)?2097152:(research||collection||paper)?262144:32768));
    // Validate once, but avoid a second JSON serialization for pass-through

@@ -40,6 +40,7 @@ class FavoritesResearchTransport(unittest.TestCase):
         self.assertEqual(len(raw),envelope['bytes'])
         self.assertEqual(result.headers['x-pocket-favorites-research-contract'],'demo-v1')
         self.assertEqual(result.headers['x-pocket-workspace-encoding'],'gzip-base64-v1')
+        self.assertEqual(result.headers['x-pocket-dashboard-wire-bytes'],str(len(result.body)))
 
     def test_small_legacy_json_is_still_supported_with_integrity_metadata(self):
         payload=dict(contract='demo-v1',folder_id='favorites',bots={})

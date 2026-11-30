@@ -654,6 +654,33 @@ test('trusted shadow snapshots stream without buffering or parsing at the edge',
  while(!finish)await new Promise(resolve=>setImmediate(resolve));finish();
  assert.equal(new TextDecoder().decode((await reader.read()).value),']}');assert.equal((await reader.read()).done,true);
 });
+
+test('known-length dashboard streams use native byte enforcement and retain truncation detection',async()=>{
+ const previous=globalThis.FixedLengthStream;let nativeCalls=0;
+ globalThis.FixedLengthStream=class{
+  constructor(length){
+   nativeCalls++;let total=0;
+   return new TransformStream({transform(chunk,c){total+=chunk.byteLength;if(total>length)throw Error('native length overflow');c.enqueue(chunk)},flush(){if(total!==length)throw Error('native length underflow')}});
+  }
+ };
+ try{
+  for(const route of ['workspace','research-folder/favorites']){
+   for(const delta of [0,-1,1]){
+    const body='{"contract":"demo-v1","bots":[]}';
+    const bytes=new TextEncoder().encode(body);
+    const response=await proxyAuth(new Request('https://app.test/api/demo/shadow/'+route),env,{fetcher:async(url,options)=>{
+     assert.equal(options.headers.get('accept-encoding'),'identity');
+     return new Response(new ReadableStream({start(c){c.enqueue(bytes);c.close()}}),{headers:{
+      'content-type':'application/json','x-pocket-dashboard-wire-bytes':String(bytes.length+delta),
+      [route==='workspace'?'x-pocket-workspace-contract':'x-pocket-favorites-research-contract']:'demo-v1'}});
+    }});
+    if(delta===0)assert.equal(await response.text(),body);
+    else await assert.rejects(()=>response.text(),/native length/);
+   }
+  }
+  assert.equal(nativeCalls,6);
+ }finally{if(previous===undefined)delete globalThis.FixedLengthStream;else globalThis.FixedLengthStream=previous}
+});
 test('streamed shadow snapshots retain byte limits and cancel upstream on overflow',async()=>{
  let cancelled=false;
  const body=new ReadableStream({start(c){c.enqueue(new Uint8Array(8388609))},cancel(){cancelled=true}});
