@@ -162,3 +162,29 @@ The requested Codex scheduled task remains deleted; no replacement schedule was
 created. Native Cloudflare CPU and exception monitors remain enabled. Render
 event-aware evaluator code remains available, but deleting its scheduled runner
 means that runner no longer supplies unattended Render alerts.
+
+## Follow-up observation and settlement alert interpretation
+
+At 23:47 UTC the same two-arena instance had processed 552,086 inputs across
+24 telemetry samples since 23:35:28, including the 23:45 market rollover.
+RSS plateaued near 327 MB before a rollover high of 344 MB (16% of 2 GiB);
+the latest queue sample returned to zero. This is a 12-minute observation,
+not overnight acceptance. No crash/restart event appeared in the checked window.
+Regular Favorites evidence and settled cohort quantities continued advancing;
+these counters do not by themselves certify whole-history reconciliation.
+
+Authenticated Cloudflare Metrics isolated the active version 271c05aa:
+56 invocations with zero errors in its available deployment history. The recent
+one-hour subset had nine invocations, zero CPU-limit failures or exceptions,
+CPU P50 1.65 ms and P90/P99 3.34 ms. The small sample and older rollout samples
+must not be mistaken for representative high-load acceptance. The 21 exceptions
+in the all-version 24-hour view belonged to the older 927f97bd version.
+
+The offline Render evaluator formerly treated any held market 30 minutes after
+close as a consumer backlog, even with successful `venue_not_final` polls.
+It now distinguishes sampled polling errors/unknown evidence from venue waiting.
+A confirmed settlement must remain queued for the same sampled market for five
+minutes before a processing-backlog signal. Venue waiting produces a separate
+review signal after 12 hours; this is not a payout deadline or proof of fault.
+Evidence is explicitly limited to the oldest examples, not every held market.
+No payout, venue finality requirement, scheduled task or hosted worker changes.

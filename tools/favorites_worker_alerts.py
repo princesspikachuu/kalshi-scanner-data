@@ -115,10 +115,33 @@ def evaluate(state, snapshot):
             row.get('running_bots', 0) > 0 and row.get('active_markets', 0) > 0
             and row.get('fresh_active_books') == 0) >= 300), active_markets=last.get('active_markets'))
 
-    if (last := current(fresh('paper_position_settlement_poll_health'))) is not None:
+    settlement = fresh('paper_position_settlement_poll_health')
+    if (last := current(settlement)) is not None:
         count = last.get('held_by_folder', {}).get('favorites', 0)
-        age = max((row.get('expired_seconds', 0) for row in last.get('oldest_favorites', [])), default=0)
-        transition('favorites_settlement_backlog', int(count > 0 and age >= 1800), held=count, oldest_seconds=age)
+        examples = last.get('oldest_favorites', [])
+        age = max((row.get('expired_seconds', 0) for row in examples), default=0)
+        # Close/determination is not final settlement. The bounded oldest
+        # examples support a review signal, not a claim about every held market.
+        waiting = [row for row in examples if row.get('last_poll_status') == 'venue_not_final']
+        review = [row for row in examples if row.get('expired_seconds', 0) >= 1800
+                  and row.get('last_poll_status') not in ('venue_not_final', 'confirmed_queued')]
+        queued_stuck = []
+        for row in examples:
+            ticker = row.get('ticker')
+            if ticker and row.get('last_poll_status') == 'confirmed_queued':
+                duration = latest_run(settlement, lambda health: any(
+                    item.get('ticker') == ticker and item.get('last_poll_status') == 'confirmed_queued'
+                    for item in health.get('oldest_favorites', [])))
+                if duration >= 300:
+                    queued_stuck.append(ticker)
+        transition('favorites_settlement_backlog', int(count > 0 and bool(review or queued_stuck)),
+                   held=count, oldest_seconds=age, sampled_poll_statuses=sorted({
+                       row.get('last_poll_status', 'unknown') for row in review}),
+                   stuck_confirmed_markets=len(queued_stuck), evidence_scope='oldest_examples_only')
+        venue_age = max((row.get('expired_seconds', 0) for row in waiting), default=0)
+        transition('favorites_settlement_venue_wait', int(count > 0 and venue_age >= 43200),
+                   held=count, oldest_seconds=venue_age, reason='venue_not_final',
+                   evidence_scope='oldest_examples_only')
 
     activity_rows = fresh('favorites_quote_lifecycle')
     activity = current(activity_rows)
