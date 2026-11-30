@@ -1,5 +1,7 @@
 """Atomic hosted wallet/checkpoint and audit records under the existing trading fence."""
 import asyncio,json,os,time,tempfile
+import contextvars
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from collections import Counter
 from pathlib import Path
@@ -238,7 +240,14 @@ class HostedAudit:
     async def durable_io(self,action,*args):
         # A cancelled coroutine must not leave an unknown database write running
         # after the state lock is released or shutdown writes another checkpoint.
-        task=asyncio.create_task(asyncio.to_thread(action,*args))
+        # Reuse one allocator arena for large checkpoint/status buffers instead
+        # of distributing them across the provider I/O pool's worker threads.
+        # Context carries request attribution just as asyncio.to_thread does.
+        if not hasattr(self,'_durable_executor'):
+            self._durable_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='paper-durability')
+        context=contextvars.copy_context()
+        task=asyncio.get_running_loop().run_in_executor(
+            self._durable_executor,context.run,action,*args)
         cancelled=False
         while True:
             try:
@@ -324,4 +333,8 @@ class HostedAudit:
                 section_upserts=section_writes,section_transport_bytes=section_bytes,
                 unchanged_section_bytes_avoided=avoided,
                 real_orders_enabled=False)),flush=True)
-    def close(self):pass
+    def close(self):
+        executor=getattr(self,'_durable_executor',None)
+        if executor is not None:
+            executor.shutdown(wait=True)
+            del self._durable_executor
