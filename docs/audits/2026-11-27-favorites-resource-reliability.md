@@ -110,3 +110,22 @@ The settlement alert's use of `overdue` was stronger than the available evidence
 At 22:39:56 UTC cgroup memory was 509,296,640 bytes (23.7%), with 52 active/fresh regular Favorites markets and 170 expired retained markets. The rise continues despite the lower initial footprint, so the dedicated durability executor is not yet certified as the complete fix. The next profiling step adds aggregate CPython allocated-block/GC counters and GNU malloc system/free/mmap totals across **all** allocator arenas at the existing process-metrics cadence. It uses read-only `malloc_info` into a temporary in-memory stream, frees that stream, and logs only fixed-size numeric totals; no object traversal, snapshots of private data, forced GC, heap trimming, allocator tuning or new background task. [malloc_info](https://man7.org/linux/man-pages/man3/malloc_info.3.html) covers secondary arenas unlike `mallinfo2`; [open_memstream](https://man7.org/linux/man-pages/man3/open_memstream.3.html) supports the temporary buffer. These counters separate rising live allocations from free memory retained by the allocator, while acknowledging that direct CPython mmap arenas are not all represented by glibc totals.
 
 Local CPython live-object growth/release validation passed. Actual Linux/glibc validation, diagnostics overhead and deployed attribution remain pending. This instrumentation requires a worker code rollout; that rollout is for diagnosis, not a restart claimed as a memory fix.
+# November 30 allocator retention experiment
+
+The deployed all-arena profiler observed 21 glibc arenas, 215,945,216 bytes of
+arena system allocation and 132,998,891 bytes of free chunks at 23:17:58 UTC.
+Python allocated blocks were approximately stable at 1.44 million over the last
+two samples; this identifies retained allocator capacity, not proof that all
+remaining memory growth is allocator fragmentation.
+
+PR #371 Linux CI run 46535684369 compared identical 3,000-market JSON pages over
+16 threads and four synchronized rounds. Both children processed all 64 pages
+with identical SHA256. Default versus MALLOC_ARENA_MAX=2: 17 versus 2 arenas;
+quiescent RSS 61,677,568 versus 49,377,280 bytes; free chunks 18,471,683 versus
+8,050,193 bytes; peak RSS unchanged at 113,147,904 bytes; wall 0.550 versus 0.520
+seconds; CPU 0.719 versus 0.678 seconds. These synthetic timings are observations,
+not a performance gate or production load guarantee. GC is forced only in this
+offline experiment. The processing Blueprint records the candidate setting;
+live configuration and post-deploy arena/memory/trading verification remain
+pending until explicitly recorded below. No market limits, eligibility changes,
+hosting-plan changes or LIVE trading changes are included.
