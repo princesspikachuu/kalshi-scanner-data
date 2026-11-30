@@ -279,6 +279,20 @@ class FolderPostgres(unittest.TestCase):
         self.assertEqual(self.client.get('/demo/shadow/research/missing').status_code,404)
         self.assertEqual(self.client.post('/demo/shadow/research/test_bot').status_code,405)
 
+    def test_favorites_research_negotiates_verified_compression_without_changing_research(self):
+        import base64,gzip,hashlib
+        self.demo.put('shadow/status',dict(at=123,experiments=dict(favorites=dict(bots={
+            'fav_btc':dict(entry_timing=[],calibration=[dict(contracts='12.34')])}))))
+        plain=self.client.get('/demo/shadow/research-folder/favorites')
+        packed=self.client.get('/demo/shadow/research-folder/favorites',headers={
+            'x-pocket-workspace-encoding':'gzip-base64-v1'})
+        self.assertEqual(packed.status_code,200)
+        envelope=packed.json();raw=gzip.decompress(base64.b64decode(envelope['data']))
+        self.assertEqual(json.loads(raw),plain.json())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),envelope['sha256'])
+        self.assertEqual(packed.headers['x-pocket-favorites-research-contract'],'demo-v1')
+        self.assertEqual(packed.headers['x-pocket-workspace-encoding'],'gzip-base64-v1')
+
     def test_worker_reset_archives_and_checkpoints_one_session_atomically(self):
         from services.paper_demo.shadow.host import HostedRun
         from services.paper_demo.shadow.storage import HostedAudit

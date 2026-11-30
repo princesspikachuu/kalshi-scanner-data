@@ -48,8 +48,9 @@ export async function readDemoResponse(response){
 
 export async function demoCall(path,body){
  const workspace=body===undefined&&/^shadow\/workspace(?:\?|$)/.test(path);
+ const dashboard=workspace||body===undefined&&path==='shadow/research-folder/favorites';
  const headers={accept:'application/json'};
- if(workspace)headers['x-pocket-workspace-encoding']='gzip-base64-v1';
+ if(dashboard)headers['x-pocket-workspace-encoding']='gzip-base64-v1';
  if(body!==undefined){headers['content-type']='application/json';headers['x-csrf-token']=cookieValue(document.cookie,'__Host-pocket_csrf')||''}
  for(let attempt=0;;attempt++){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),workspace?50000:15000);
@@ -57,7 +58,7 @@ export async function demoCall(path,body){
    const response=await fetch('/api/demo/'+path,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',cache:'no-store',signal:controller.signal});
    if(response.status===401){location.replace('/');throw Error('Sign in to continue')}
    if(!response.ok){let detail;try{detail=(await response.json()).detail}catch{}throw Error(demoError(detail,response.status))}
-   const data=await (workspace?readDemoResponse(response):response.json());if(data.contract!=='demo-v1')throw Error('Unexpected workspace response');return data;
+   const data=await (dashboard?readDemoResponse(response):response.json());if(data.contract!=='demo-v1')throw Error('Unexpected workspace response');return data;
   }catch(error){
    // Retry only idempotent workspace reads once; never repeat an account write.
    if(workspace&&error.retryable&&!controller.signal.aborted&&attempt===0)continue;

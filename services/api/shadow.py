@@ -408,6 +408,29 @@ def workspace_response(payload,*,compressed=False,request_started=None):
     return result
 
 
+def favorites_research_response(payload,*,compressed=False):
+    """Carry complete research through the existing bounded dashboard decoder."""
+    result=JSONResponse(payload)
+    raw=result.body
+    if len(raw)>8388608:
+        print(json.dumps(dict(event='favorites_research_oversize',decoded_bytes=len(raw),limit_bytes=8388608)))
+        raise HTTPException(503,'Favorites research exceeds its supported size')
+    digest=hashlib.sha256(raw).hexdigest()
+    if compressed:
+        result=JSONResponse(dict(transport='workspace-gzip-v1',sha256=digest,bytes=len(raw),
+            data=base64.b64encode(gzip.compress(raw,compresslevel=3,mtime=0)).decode('ascii')))
+        result.headers['x-pocket-workspace-encoding']='gzip-base64-v1'
+    if len(result.body)>2097152:
+        raise HTTPException(503,'Favorites research requires compressed transport')
+    result.headers['x-pocket-favorites-research-contract']='demo-v1'
+    result.headers['x-pocket-workspace-sha256']=digest
+    result.headers['x-pocket-workspace-bytes']=str(len(raw))
+    result.headers['cache-control']='no-store, no-transform'
+    print(json.dumps(dict(event='favorites_research_transport',encoding='gzip-base64-v1' if compressed else 'json',
+        decoded_bytes=len(raw),wire_bytes=len(result.body),bots=len(payload.get('bots',{})))))
+    return result
+
+
 def aggregate(reports):
     excluded=sum(not r.get('data_valid',False) for r in reports)
     reports=[r for r in reports if r.get('data_valid',False)]
@@ -668,7 +691,8 @@ def install_shadow(app,auth,mutate,pool):
             # The owner-authenticated route constructs every top-level field,
             # bot ID and research array above. Allow the edge to stream these
             # validated bytes without a second full JSON parse.
-            return JSONResponse(payload,headers={'x-pocket-favorites-research-contract':'demo-v1'})
+            return favorites_research_response(payload,
+                compressed=request.headers.get('x-pocket-workspace-encoding')=='gzip-base64-v1')
         return payload
 
     @app.get('/demo/shadow/research/{identifier}')
