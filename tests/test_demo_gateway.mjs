@@ -65,6 +65,26 @@ test('Favorites research folder is a restricted authenticated GET route with key
  assert.equal((await proxyAuth(new Request('https://app.test/api/demo/shadow/workspace'),env,{fetcher})).status,502);
 });
 const options=()=>({fetcher:async(url,opts)=>{assert.equal(opts.headers.get('x-pocket-proxy'),env.API_PROXY_SECRET);return new Response(JSON.stringify({contract:'demo-v1',environment:'demo',bots:[],items:[]}),{headers:{'content-type':'application/json'}})}});
+
+test('restart monitoring and portfolio fallback reach existing owner GET endpoints without enabling writes',async()=>{
+ for(const route of ['restarts','portfolio-snapshot']){
+  const path='https://app.test/api/demo/shadow/'+route;
+  let calls=0;
+  const fetcher=async(url,opts)=>{
+   calls++;assert.equal(url,'https://api.test/demo/shadow/'+route);
+   assert.equal(opts.method,'GET');assert.equal(opts.headers.get('x-pocket-proxy'),env.API_PROXY_SECRET);
+   assert.equal(opts.headers.get('cookie'),'__Host-pocket_session='+'a'.repeat(32));
+   return Response.json({contract:'demo-v1',tracked:true,restarts_24h:2});
+  };
+  const response=await proxyAuth(new Request(path,{headers:{cookie:'__Host-pocket_session='+'a'.repeat(32)}}),env,{fetcher});
+  assert.equal(response.status,200);assert.equal((await response.json()).restarts_24h,2);
+  assert.equal((await proxyAuth(new Request(path,{method:'POST',headers:{origin:env.APP_ORIGIN}}),env,{fetcher})).status,405);
+  assert.equal(calls,1);
+  const denied=await proxyAuth(new Request(path),env,{fetcher:async()=>Response.json({detail:'Sign in required'},{status:401})});
+  assert.equal(denied.status,401);
+ }
+ assert.equal((await proxyAuth(new Request('https://app.test/api/demo/shadow/restarts/reset'),env,options())).status,404);
+});
 test('validated Demo JSON is forwarded byte-for-byte without redundant stringification',async()=>{
  const body=' { "contract":"demo-v1", "environment":"demo", "bots":[] } ';
  const response=await proxyAuth(new Request('https://app.test/api/demo/workspace'),env,{
@@ -633,6 +653,33 @@ test('trusted shadow snapshots stream without buffering or parsing at the edge',
  const reader=response.body.getReader();const first=await reader.read();assert.equal(new TextDecoder().decode(first.value),'{"contract":"demo-v1","bots":[');
  while(!finish)await new Promise(resolve=>setImmediate(resolve));finish();
  assert.equal(new TextDecoder().decode((await reader.read()).value),']}');assert.equal((await reader.read()).done,true);
+});
+
+test('known-length dashboard streams use native byte enforcement and retain truncation detection',async()=>{
+ const previous=globalThis.FixedLengthStream;let nativeCalls=0;
+ globalThis.FixedLengthStream=class{
+  constructor(length){
+   nativeCalls++;let total=0;
+   return new TransformStream({transform(chunk,c){total+=chunk.byteLength;if(total>length)throw Error('native length overflow');c.enqueue(chunk)},flush(){if(total!==length)throw Error('native length underflow')}});
+  }
+ };
+ try{
+  for(const route of ['workspace','research-folder/favorites']){
+   for(const delta of [0,-1,1]){
+    const body='{"contract":"demo-v1","bots":[]}';
+    const bytes=new TextEncoder().encode(body);
+    const response=await proxyAuth(new Request('https://app.test/api/demo/shadow/'+route),env,{fetcher:async(url,options)=>{
+     assert.equal(options.headers.get('accept-encoding'),'identity');
+     return new Response(new ReadableStream({start(c){c.enqueue(bytes);c.close()}}),{headers:{
+      'content-type':'application/json','x-pocket-dashboard-wire-bytes':String(bytes.length+delta),
+      [route==='workspace'?'x-pocket-workspace-contract':'x-pocket-favorites-research-contract']:'demo-v1'}});
+    }});
+    if(delta===0)assert.equal(await response.text(),body);
+    else await assert.rejects(()=>response.text(),/native length/);
+   }
+  }
+  assert.equal(nativeCalls,6);
+ }finally{if(previous===undefined)delete globalThis.FixedLengthStream;else globalThis.FixedLengthStream=previous}
 });
 test('streamed shadow snapshots retain byte limits and cancel upstream on overflow',async()=>{
  let cancelled=false;
