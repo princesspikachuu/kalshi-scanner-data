@@ -19,6 +19,9 @@ services:
   - fromGroup: pocket-r2-staging
   - key: PYTHON_VERSION
     value: 3.12.12
+  # Limit per-thread allocator arenas, not market coverage or live heap size.
+  - key: MALLOC_ARENA_MAX
+    value: '2'
   - key: DATABASE_URL
     fromService:
       name: pocket-research-staging
