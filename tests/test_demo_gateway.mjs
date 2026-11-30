@@ -65,6 +65,26 @@ test('Favorites research folder is a restricted authenticated GET route with key
  assert.equal((await proxyAuth(new Request('https://app.test/api/demo/shadow/workspace'),env,{fetcher})).status,502);
 });
 const options=()=>({fetcher:async(url,opts)=>{assert.equal(opts.headers.get('x-pocket-proxy'),env.API_PROXY_SECRET);return new Response(JSON.stringify({contract:'demo-v1',environment:'demo',bots:[],items:[]}),{headers:{'content-type':'application/json'}})}});
+
+test('restart monitoring and portfolio fallback reach existing owner GET endpoints without enabling writes',async()=>{
+ for(const route of ['restarts','portfolio-snapshot']){
+  const path='https://app.test/api/demo/shadow/'+route;
+  let calls=0;
+  const fetcher=async(url,opts)=>{
+   calls++;assert.equal(url,'https://api.test/demo/shadow/'+route);
+   assert.equal(opts.method,'GET');assert.equal(opts.headers.get('x-pocket-proxy'),env.API_PROXY_SECRET);
+   assert.equal(opts.headers.get('cookie'),'__Host-pocket_session='+'a'.repeat(32));
+   return Response.json({contract:'demo-v1',tracked:true,restarts_24h:2});
+  };
+  const response=await proxyAuth(new Request(path,{headers:{cookie:'__Host-pocket_session='+'a'.repeat(32)}}),env,{fetcher});
+  assert.equal(response.status,200);assert.equal((await response.json()).restarts_24h,2);
+  assert.equal((await proxyAuth(new Request(path,{method:'POST',headers:{origin:env.APP_ORIGIN}}),env,{fetcher})).status,405);
+  assert.equal(calls,1);
+  const denied=await proxyAuth(new Request(path),env,{fetcher:async()=>Response.json({detail:'Sign in required'},{status:401})});
+  assert.equal(denied.status,401);
+ }
+ assert.equal((await proxyAuth(new Request('https://app.test/api/demo/shadow/restarts/reset'),env,options())).status,404);
+});
 test('validated Demo JSON is forwarded byte-for-byte without redundant stringification',async()=>{
  const body=' { "contract":"demo-v1", "environment":"demo", "bots":[] } ';
  const response=await proxyAuth(new Request('https://app.test/api/demo/workspace'),env,{

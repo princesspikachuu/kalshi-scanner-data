@@ -65,7 +65,7 @@ jobs:
           # Public frontend assets only. No authenticated API or account changes.
           for attempt in {1..8}; do
             all_matched=true
-            for file in shadow.html shadow.mjs shadow-view.mjs money.css; do
+            for file in shadow.html shadow.mjs shadow-view.mjs demo-client.mjs money.css; do
               remote="$(mktemp)"
               if ! curl --fail --silent --show-error --location \
                   --connect-timeout 8 --max-time 20 \
@@ -81,7 +81,7 @@ jobs:
               if [ "$all_matched" = false ]; then break; fi
             done
             if [ "$all_matched" = true ]; then
-              echo "Verified four staging frontend assets against $GITHUB_SHA"
+              echo "Verified five staging frontend assets against $GITHUB_SHA"
               exit 0
             fi
             if [ "$attempt" -lt 8 ]; then sleep 4; fi

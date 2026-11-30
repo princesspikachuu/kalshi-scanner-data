@@ -2,9 +2,22 @@
 from decimal import Decimal as D
 import hashlib,json,unittest
 from copy import deepcopy
-from services.api.shadow import workspace_response,learning_diagnostics,favorites_research_response
+from services.api.shadow import workspace_response,learning_diagnostics,favorites_research_response,favorites_research_row
 
 class FavoritesResearchTransport(unittest.TestCase):
+    def test_only_consumed_duplicate_fill_evidence_is_removed_after_exact_held_return_resolution(self):
+        from services.paper_demo.shadow.regular_favorites_hold_research import regular_favorites_held_row
+        row=dict(price='.80',contracts='3',cost='2.4',resolved='3',winners='3',return_policy='all_executions',
+            outcome_events={'event':1},wide_events={'event':[['fill1','1','.8','-.7'],['fill2','2','1.6','-1.4']]})
+        original=deepcopy(row)
+        expected=regular_favorites_held_row(row)
+        self.assertEqual(expected['return_events']['event'],dict(cost='2.4',net='0.6'))
+        expected.pop('wide_events')
+        result=favorites_research_row(row)
+        self.assertEqual(result,expected)
+        self.assertEqual(row,original)  # Original fill-level evidence is untouched.
+        self.assertNotIn('wide_events',result)
+
     def test_large_evidence_is_lossless_and_within_existing_wire_budget(self):
         import base64,gzip
         from copy import deepcopy

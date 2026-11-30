@@ -18,7 +18,7 @@ test('post-deploy validation is restricted to the existing staging Worker',()=>{
 });
 test('published frontend files are checked against the exact source revision',()=>{
  assert.match(workflow,/Verify deployed staging assets match this commit/);
- for(const path of ['shadow.html','shadow.mjs','shadow-view.mjs','money.css']){
+ for(const path of ['shadow.html','shadow.mjs','shadow-view.mjs','demo-client.mjs','money.css']){
   assert.match(workflow,new RegExp(path.replaceAll('.','\\.')));
  }
  assert.match(workflow,/cmp --silent "apps\/web\/\$file" "\$remote"/);

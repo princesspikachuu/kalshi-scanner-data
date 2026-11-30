@@ -408,6 +408,18 @@ def workspace_response(payload,*,compressed=False,request_started=None):
     return result
 
 
+def favorites_research_row(row):
+    from services.paper_demo.shadow.regular_favorites_hold_research import regular_favorites_held_row
+    result=regular_favorites_held_row(row)
+    if isinstance(result,dict):
+        # These fill-level inputs have already been resolved into the exact
+        # per-event held returns above. No browser consumer reads wide_events;
+        # wide/single tables use their separately published worker summaries.
+        # Retain the source records in durable state, not a duplicate download.
+        result.pop('wide_events',None)
+    return result
+
+
 def favorites_research_response(payload,*,compressed=False):
     """Carry complete research through the existing bounded dashboard decoder."""
     result=JSONResponse(payload)
@@ -682,8 +694,7 @@ def install_shadow(app,auth,mutate,pool):
                 rows=metric.get(key)
                 if isinstance(rows,list):
                     if identifier=='favorites' and key=='entry_timing':
-                        from services.paper_demo.shadow.regular_favorites_hold_research import regular_favorites_held_row
-                        rows=[regular_favorites_held_row(row) for row in rows]
+                        rows=[favorites_research_row(row) for row in rows]
                     research[key]=rows
             if research:out[bot_id]=research
         payload=dict(contract='demo-v1',folder_id=identifier,at=status.get('at'),bots=out,real_orders_enabled=False)
