@@ -129,3 +129,36 @@ offline experiment. The processing Blueprint records the candidate setting;
 live configuration and post-deploy arena/memory/trading verification remain
 pending until explicitly recorded below. No market limits, eligibility changes,
 hosting-plan changes or LIVE trading changes are included.
+
+## Verified allocator deployment (November 30)
+
+PR #370 instrumentation passed Linux CI (including native secondary-thread
+allocation/release checks) and was deployed as 65006a23. PR #371 then passed
+2,246 API tests, PostgreSQL regressions, gateway/browser checks and Blueprint
+schema validation in run 46536536804. A second isolated benchmark reproduced
+the reduction: RSS 62,689,280 to 46,383,104 bytes with identical page count and
+SHA256, unchanged peak RSS and no observed CPU/wall regression.
+
+Immediately before rollout, the live profiler recorded 39 arenas, 314,765,312
+system bytes and 245,349,099 free chunk bytes at RSS 492,265,472 (23:32:08 UTC).
+Merged commit 2cbb2ade used `[skip render]`; the Render environment API then
+merged only `MALLOC_ARENA_MAX=2`, with `replace=false`, into the processing
+service. This automatically triggered exactly one configuration deploy,
+`dep-dc70eu7lot8c73cc1du0`, live at 23:32:50 UTC. No extra manual deploy.
+The replacement instance `lpg94` acquired the execution lock and reported ready
+at 23:34:52, with first pipeline telemetry at 23:35:28.
+
+Actual telemetry verifies **two arenas**. RSS was 289,665,024 at 23:35:58,
+289,832,960 at 23:36:58 and 316,178,432 at 23:37:29, with 19,637–30,947 inputs
+per 30-second sample and approximately 0.40–0.48 CPU cores. Favorites cumulative
+generated orders advanced 145,293 to 145,410; positions continued to change.
+These are generated orders, not an asserted number of fills. Real orders stayed
+disabled. No `server_failed` or `server_restarted` event was returned in the
+checked rollout window. Initial low memory after a rollout is not proof of
+sustained improvement; extended warm memory and peak workload verification,
+plus complete financial and market coverage reconciliation, remain outstanding.
+
+The requested Codex scheduled task remains deleted; no replacement schedule was
+created. Native Cloudflare CPU and exception monitors remain enabled. Render
+event-aware evaluator code remains available, but deleting its scheduled runner
+means that runner no longer supplies unattended Render alerts.
