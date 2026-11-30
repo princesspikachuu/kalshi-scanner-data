@@ -608,6 +608,23 @@ test('regular Favorites research streams only with the authenticated origin cont
  await assert.rejects(oversize.text(),/body limit/);
 });
 
+test('Favorites research above the old wire limit reaches the browser intact using negotiated compression',async()=>{
+ const {gzipSync}=await import('node:zlib');
+ const {demoCall}=await import('../apps/web/demo-client.mjs');
+ const payload={contract:'demo-v1',folder_id:'favorites',bots:{fav_btc:{entry_timing:[{evidence:'x'.repeat(3*1024*1024)}]}}};
+ const raw=Buffer.from(JSON.stringify(payload));
+ const digest=await crypto.subtle.digest('SHA-256',raw);
+ const envelope={transport:'workspace-gzip-v1',bytes:raw.length,sha256:Buffer.from(digest).toString('hex'),data:gzipSync(raw).toString('base64')};
+ const originalFetch=globalThis.fetch;
+ try{
+  globalThis.fetch=async(path,options)=>proxyAuth(new Request('https://app.test'+path,options),env,{fetcher:async(url,options)=>{
+   assert.equal(options.headers.get('x-pocket-workspace-encoding'),'gzip-base64-v1');
+   return new Response(JSON.stringify(envelope),{headers:{'content-type':'application/json','x-pocket-favorites-research-contract':'demo-v1','x-pocket-workspace-encoding':'gzip-base64-v1'}});
+  }});
+  assert.deepEqual(await demoCall('shadow/research-folder/favorites'),payload);
+ }finally{globalThis.fetch=originalFetch}
+});
+
 test('trusted shadow snapshots stream without buffering or parsing at the edge',async()=>{
  let reads=0;let finish;
  const body=new ReadableStream({pull(controller){reads++;if(reads===1)controller.enqueue(new TextEncoder().encode('{"contract":"demo-v1","bots":['));else finish=()=>{controller.enqueue(new TextEncoder().encode(']}'));controller.close()}}});

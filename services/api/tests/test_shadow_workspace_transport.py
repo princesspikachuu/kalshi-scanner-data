@@ -2,7 +2,38 @@
 from decimal import Decimal as D
 import hashlib,json,unittest
 from copy import deepcopy
-from services.api.shadow import workspace_response,learning_diagnostics
+from services.api.shadow import workspace_response,learning_diagnostics,favorites_research_response
+
+class FavoritesResearchTransport(unittest.TestCase):
+    def test_large_evidence_is_lossless_and_within_existing_wire_budget(self):
+        import base64,gzip
+        from copy import deepcopy
+        from fastapi import HTTPException
+        payload=dict(contract='demo-v1',folder_id='favorites',real_orders_enabled=False,bots={
+            'fav_btc':dict(entry_timing=[dict(outcome_events={'event':True},
+                historical_evidence='verified evidence '*180000)],calibration=[dict(contracts='12.34')])})
+        original=deepcopy(payload)
+        with self.assertRaises(HTTPException) as error:
+            favorites_research_response(payload)
+        self.assertEqual(error.exception.status_code,503)  # Clean response before streaming starts.
+        result=favorites_research_response(payload,compressed=True)
+        envelope=json.loads(result.body)
+        raw=gzip.decompress(base64.b64decode(envelope['data']))
+        self.assertGreater(len(raw),2097152)
+        self.assertLess(len(result.body),2097152)
+        self.assertEqual(json.loads(raw),original)
+        self.assertEqual(payload,original)
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),envelope['sha256'])
+        self.assertEqual(len(raw),envelope['bytes'])
+        self.assertEqual(result.headers['x-pocket-favorites-research-contract'],'demo-v1')
+        self.assertEqual(result.headers['x-pocket-workspace-encoding'],'gzip-base64-v1')
+
+    def test_small_legacy_json_is_still_supported_with_integrity_metadata(self):
+        payload=dict(contract='demo-v1',folder_id='favorites',bots={})
+        result=favorites_research_response(payload)
+        self.assertEqual(json.loads(result.body),payload)
+        self.assertNotIn('x-pocket-workspace-encoding',result.headers)
+        self.assertEqual(result.headers['x-pocket-workspace-sha256'],hashlib.sha256(result.body).hexdigest())
 
 class LearningDiagnostics(unittest.TestCase):
     def test_classification_is_truthful_and_counts_are_compact(self):
