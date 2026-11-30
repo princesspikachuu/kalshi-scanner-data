@@ -76,5 +76,7 @@ class ProcessMetrics:
                 if key in wanted}
         except (OSError,ValueError):
             pass
+        from .allocator_metrics import allocation_metrics
+        value['allocations']=allocation_metrics()
         self.wall,self.cpu=now,cpu
         return value
