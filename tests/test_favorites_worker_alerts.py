@@ -16,6 +16,36 @@ def snapshot(now=NOW):
 
 
 class FavoritesWorkerAlertsTests(unittest.TestCase):
+    def settlement(self, status, age=3600, now=NOW):
+        return dict(snapshot(now), logs=[
+            dict(timestamp=iso(now), event='shadow_pipeline_cost'),
+            dict(timestamp=iso(now), event='paper_position_settlement_poll_health',
+                 held_by_folder={'favorites': 1}, oldest_favorites=[
+                     dict(ticker='MARKET', expired_seconds=age, last_poll_status=status)])])
+
+    def test_nonfinal_venue_wait_is_not_a_consumer_backlog(self):
+        state = {}
+        evaluate(state, self.settlement('lookup_error'))
+        alerts = evaluate(state, self.settlement('venue_not_final', age=10000, now=NOW+60))
+        self.assertEqual(state['signals']['favorites_settlement_backlog']['tier'], 0)
+        self.assertFalse(any(a['signal']=='favorites_settlement_venue_wait' for a in alerts))
+        alerts = evaluate(state, self.settlement('venue_not_final', age=43200, now=NOW+120))
+        self.assertTrue(any(a['signal']=='favorites_settlement_venue_wait' and a['tier']==1 for a in alerts))
+
+    def test_newly_confirmed_queue_is_not_stuck_but_sustained_same_market_is(self):
+        state = {}
+        logs = []
+        for minute in range(7):
+            data = self.settlement('confirmed_queued', now=NOW+minute*60)
+            logs.extend(data['logs'])
+            alerts = evaluate(state, dict(data, logs=list(logs)))
+            self.assertEqual(state['signals']['favorites_settlement_backlog']['tier'], int(minute>=5))
+        # New market identities must not inherit another market's queue duration.
+        data = self.settlement('confirmed_queued', now=NOW+7*60)
+        data['logs'][1]['oldest_favorites'][0]['ticker']='OTHER'
+        evaluate(state, dict(data, logs=logs+data['logs']))
+        self.assertEqual(state['signals']['favorites_settlement_backlog']['tier'], 0)
+
     def test_short_oom_detected_by_event_id_and_only_reported_once(self):
         state = {}
         row = dict(id='evt-oom', type='server_failed', timestamp=iso(NOW-5),
