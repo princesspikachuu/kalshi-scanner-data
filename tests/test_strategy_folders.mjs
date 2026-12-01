@@ -810,6 +810,17 @@ test('Favorites overview avoids full research downloads and open cards load comp
  assert.match(nodes.get('groups').innerHTML,/n=1/,'retain previously verified detail on refresh failure');
 });
 
+test('slow research requests wait a full refresh interval after completion',async()=>{
+ const {context}=setup(fixture()),calls=[];let release,now=Date.now();
+ context.Date=class extends Date {static now(){return now}};
+ context.demoCall=async path=>{calls.push(path);await new Promise(resolve=>{release=resolve});return {folder_id:'favorites',bots:{favorites:{entry_timing:[]}}}};
+ const pending=vm.runInContext("openMarkets.add('favorites');loadBotResearch('favorites')",context);
+ await new Promise(resolve=>setImmediate(resolve));now+=31000;release();await pending;
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.length,1,'a slow response must not immediately enqueue another fetch');
+ await vm.runInContext("loadBotResearch('favorites')",context);assert.equal(calls.length,1);
+});
+
 test('market research requests serialize and skip cards closed while queued',async()=>{
  const d=fixture(),first=d.bots.find(b=>b.id==='favorites');
  d.bots.push({...first,id:'fav_second'}, {...first,id:'fav_closed'});
