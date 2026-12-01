@@ -242,3 +242,38 @@ No `server_failed` or `server_restarted` event appeared during the checked rollo
 Extended warm load with renewed hourly coverage and eventual venue-final
 settlement of the new fills remain outstanding. The requested scheduled task
 stays deleted; all other strategies and LIVE trading stay disabled.
+
+## December 1 dashboard restart reconciliation and local fix
+
+The dashboard restart count includes acquired worker fences, including
+deployments and same-process router recoveries; it is not a Render crash count.
+At approximately 22:38 UTC, six starts remained in the rolling 24-hour window:
+three deployment starts and three internal recoveries. The earlier count of
+eight included two additional November 30 deployment starts at 21:45/21:49 UTC,
+which subsequently aged out. The current instance did not change.
+
+Internal router recovery events at December 1 01:59:05, 16:17:33 and 17:34:51 UTC
+all show KeyError in ExperimentSuite.prepare, line 368, followed approximately
+five seconds later by new worker-start markers. Empty Render server_failed and
+server_restarted event lists therefore did not establish uninterrupted trading
+execution. The earlier read-only report overlooked these internal recoveries.
+
+The local regression reproduces the same KeyError after flat regular Favorites
+cleanup deletes an expired order while retaining its delayed cancel. Proposed
+fix retires only pending actions referencing the removed terminal order IDs and
+restores heap ordering. Other-market delayed actions, wallet cash and original
+audit records remain intact. Reproduction fails on the old path and passes with
+the change; 31 related local tests pass using the Windows resource shim.
+
+The GitHub connector returned HTTP 403 with "Your account was suspended" on
+December 1. The user then explicitly requested publishing through their personal
+account and completed GitHub's ordinary device authorization. The CLI verified
+that account's legitimate repository push permission; the suspended connector
+is not used for publishing. The local change was reconciled with staging.
+Hosted Linux/PostgreSQL CI and deployment remain pending until recorded.
+
+The offline alert evaluator now separately detects `trading_router_recovery`,
+deduplicating log IDs (timestamp fallback) without requiring a Render failure.
+Regression coverage includes multiple same-instance recoveries, repeated
+overlapping inputs and no false classification as provider crashes. No new
+scheduled task, LIVE, financial, cost or eligibility changes are included.

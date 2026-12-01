@@ -100,6 +100,22 @@ def evaluate(state, snapshot):
     def current(rows):
         return rows[-1][1] if rows and now - rows[-1][0] <= 300 else None
 
+    # A caught router exception reinitializes trading inside the same Render
+    # instance, so it does not produce a provider server_failed event.
+    seen_recoveries = state.setdefault('router_recovery_ids', {})
+    recoveries = []
+    for at, row in fresh('trading_router_recovery'):
+        ident = str(row.get('id') or row['timestamp'])
+        if ident not in seen_recoveries:
+            recoveries.append(row)
+            seen_recoveries[ident] = at
+    if recoveries:
+        alerts.append(dict(signal='favorites_router_recovery', tier=2,
+                           count=len(recoveries), error_types=sorted({
+                               str(row.get('error_type', 'unknown'))[:64] for row in recoveries})))
+    state['router_recovery_ids'] = {key: at for key, at in seen_recoveries.items()
+                                    if at >= now - 3600}
+
     pipeline = fresh('shadow_pipeline_cost')
     transition('render_worker_heartbeat_stale', int(current(pipeline) is None))
 
