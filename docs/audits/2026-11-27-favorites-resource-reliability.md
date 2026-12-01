@@ -215,3 +215,30 @@ eligibility, fee verification, funding, risk and authoritative settlement gates
 remain unchanged. Focused tests cover all nine hints, unrelated retries/wakes,
 and discovering a newly eligible current-hour market after a future listing.
 Hosted CI and actual post-deploy discovery/fill/resource verification are required.
+
+### Hourly crypto recovery deployed and first BUY fill verified
+
+PR #374 reconciled #361 with the additional exact retry-alias correction.
+Current-head CI 46547598760 passed all 2,246 API/PostgreSQL tests plus gateway,
+browser and Blueprint checks; both merged-commit runs 46548446358/46548456529
+passed. Merge 1f8016c2 deployed automatically once as
+`dep-dc71ltqjnfac73fl8p20`, live at December 1 00:56:35 UTC (November 30 Pacific).
+No manual duplicate rollout. New instance `q6qc5` acquired the exclusive lock
+and reported ready at 00:58:42, then emitted pipeline telemetry at 00:59:14.
+
+Both Bitcoin and Ethereum logged `available_for_selection`, retry zero and no
+discovery wake. The first scan saw only future markets; after the hourly rollover,
+crypto scans at 01:00:43 and 01:01:09 respectively found 300/188 current-window
+markets, 10/13 price candidates and one fee-verified admission each. Quote and
+fee rejections remained enforced. At 01:01:51 a committed audit explicitly
+recorded a new Bitcoin hourly BUY FILL for the current-hour market. This verifies
+restored discovery through a durable fill, not every eligible opportunity or an
+authoritative final outcome for that new fill.
+
+The previous allocator instance ran approximately 80 minutes, ending near
+386 MB RSS (18% of 2 GiB), two arenas and queue zero without a detected crash.
+Replacement RSS at 01:02:15 was 330,911,744 bytes, with two arenas and 0.30 CPU.
+No `server_failed` or `server_restarted` event appeared during the checked rollout.
+Extended warm load with renewed hourly coverage and eventual venue-final
+settlement of the new fills remain outstanding. The requested scheduled task
+stays deleted; all other strategies and LIVE trading stay disabled.
