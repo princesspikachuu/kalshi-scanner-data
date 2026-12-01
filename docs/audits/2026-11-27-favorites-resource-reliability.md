@@ -188,3 +188,30 @@ minutes before a processing-backlog signal. Venue waiting produces a separate
 review signal after 12 hours; this is not a payout deadline or proof of fault.
 Evidence is explicitly limited to the oldest examples, not every held market.
 No payout, venue finality requirement, scheduled task or hosted worker changes.
+
+## Confirmed missed hourly crypto discovery (November 30, 16:40 Pacific)
+
+The allocator instance remained running over an hour: 365 MB RSS, two arenas,
+approximately 0.40–0.45 CPU, and no Render crash events. Provider memory samples
+from 23:55–00:40 UTC were 348–353 MB. Latest five-minute regular Favorites
+telemetry recorded 83 submitted orders and first fills on 19 events, with all
+75 regular bots running and real orders disabled. This establishes continued
+activity, not whole-history financial or full opportunity coverage acceptance.
+
+A distinct discovery defect is now demonstrated: at 00:37 UTC KXBTCD had a
+73,359-second retry and matching persisted discovery wake, and KXETHD a matching
+scheduled sleep. Independent public bounded listings at approximately 00:41
+returned complete single pages: Bitcoin 268 rows / 188 current-window markets /
+10 two-sided quotes; Ethereum 340 / 300 / 6. The Treasury comparison returned
+zero rows. Two-sided quotes alone do not establish fee-verified eligibility.
+The old future-entry hint suppresses later newly listed crypto opportunities.
+
+Reconcile existing PR #361 into the current staging base, retaining its nine
+configured crypto-series scope. Clear persisted crypto sleep hints and prohibit
+new crypto entry-window sleeps. Also remove an ordinary retry timestamp ONLY
+when it exactly equals the removed sleep hint; preserve genuine retries and
+shared provider cooldowns. Noncrypto scheduling, listing pagination, price/time
+eligibility, fee verification, funding, risk and authoritative settlement gates
+remain unchanged. Focused tests cover all nine hints, unrelated retries/wakes,
+and discovering a newly eligible current-hour market after a future listing.
+Hosted CI and actual post-deploy discovery/fill/resource verification are required.
