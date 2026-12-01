@@ -1,5 +1,5 @@
 """Independent paper portfolios over one read-only feed, durably checkpointed together."""
-import json,time
+import heapq,json,time
 from copy import deepcopy
 from decimal import Decimal as D
 from dataclasses import asdict
@@ -839,7 +839,13 @@ class ExperimentSuite:
                         totals['attempts']=totals.get('attempts',0)+1
                         totals['cycles']=totals.get('cycles',0)+1
                     for mapping in (e.markets,e.books,e.fees,e.wallet.stats,e.gap_reasons):mapping.pop(t,None)
+                    removed={i for i,o in e.orders.items() if o.ticker==t}
                     e.orders={i:o for i,o in e.orders.items() if o.ticker!=t}
+                    # Terminal orders can still have delayed cancels. Retire
+                    # those inert actions together with their order records;
+                    # prepare/advance require every remaining action's owner.
+                    e.pending=[item for item in e.pending if item[3] not in removed]
+                    heapq.heapify(e.pending)
                     for name in ('history','decisions','exit_at'):
                         mapping=getattr(b,name,None)
                         if mapping is not None:mapping.pop(t,None)

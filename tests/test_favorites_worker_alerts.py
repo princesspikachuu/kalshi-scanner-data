@@ -16,6 +16,21 @@ def snapshot(now=NOW):
 
 
 class FavoritesWorkerAlertsTests(unittest.TestCase):
+    def test_same_instance_router_recoveries_detected_without_render_failure(self):
+        state = {}
+        rows = [dict(id=ident, timestamp=iso(NOW-age),
+                     event='trading_router_recovery', error_type='KeyError')
+                for ident, age in (('log-first', 120), ('log-second', 60))]
+        data = dict(snapshot(), logs=rows+[rows[0],
+                    dict(timestamp=iso(NOW), event='shadow_pipeline_cost')])
+        alerts = evaluate(state, data)
+        recovery = next(a for a in alerts if a['signal']=='favorites_router_recovery')
+        self.assertEqual(recovery['count'], 2)
+        self.assertEqual(recovery['error_types'], ['KeyError'])
+        self.assertFalse(any(a['signal']=='render_worker_crash' for a in alerts))
+        self.assertFalse(any(a['signal']=='favorites_router_recovery'
+                             for a in evaluate(state, dict(data, now=NOW+60))))
+
     def settlement(self, status, age=3600, now=NOW):
         return dict(snapshot(now), logs=[
             dict(timestamp=iso(now), event='shadow_pipeline_cost'),
