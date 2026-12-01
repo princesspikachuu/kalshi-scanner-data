@@ -788,22 +788,41 @@ test('Favorites shows populated late time windows using event observations',()=>
  assert.match(html,/Scroll the table horizontally for the other time columns/);
 });
 
-test('opening Favorites lazily restores event-based research without bloating initial workspace',async()=>{
+test('Favorites overview avoids full research downloads and open cards load complete evidence once',async()=>{
  const d=fixture(),bot=d.bots.find(b=>b.id==='favorites');bot.experiment.entry_timing=[];
- const detail={dataset:{folder:'favorites'},open:false,isConnected:true},storage=new Map();
- const {context,nodes}=setup(d,{storage,queries:{'details[data-folder]':[detail]}});
- let calls=0;context.demoCall=async path=>{
-  if(path==='shadow/research-folder/favorites'){calls++;return {contract:'demo-v1',folder_id:'favorites',at:123,bots:{favorites:{entry_timing:[
-   {series:bot.series,market_type:'15m_price',clock:'market_close',horizon:'5–10m',
-    price:'.80',contracts:'5',closed:'4',resolved:'4',winners:'3',cost:'4',net:'.2',events:1,event_win_rate:100}
-  ]}}};}
-  return {};
+ const row={series:bot.series,market_type:'15m_price',clock:'market_close',horizon:'5�10m',
+  price:'.80',contracts:'5',closed:'4',resolved:'4',winners:'3',cost:'4',net:'.2',events:1,event_win_rate:100};
+ const detail={dataset:{folder:'favorites'},open:false,isConnected:true};
+ const {context,nodes}=setup(d,{queries:{'details[data-folder]':[detail]}});
+ const calls=[];context.demoCall=async path=>{
+  calls.push(path);return {contract:'demo-v1',folder_id:'favorites',at:123,bots:{favorites:{entry_timing:[row]}}};
  };
  detail.open=true;detail.ontoggle();await new Promise(resolve=>setImmediate(resolve));
- assert.equal(calls,1);
- const html=nodes.get('groups').innerHTML;
- assert.ok(html.includes('80–84¢'));assert.ok(html.includes('n=1'));
- assert.ok(html.includes('High-Probability Favorites · price × time matrix'));
+ assert.deepEqual(calls,[]);
+ await vm.runInContext("openMarkets.add('favorites');loadBotResearch('favorites')",context);
+ assert.deepEqual(calls,['shadow/research-folder/favorites?bot=favorites']);
+ assert.match(nodes.get('groups').innerHTML,/n=1/);
+ await vm.runInContext("loadBotResearch('favorites')",context);
+ assert.equal(calls.length,1);
+ context.demoCall=async()=>{throw Error('temporarily unavailable')};
+ await vm.runInContext("botResearchAttemptedAt.clear();loadBotResearch('favorites')",context);
+ assert.match(nodes.get('groups').innerHTML,/temporarily unavailable/);
+ assert.match(nodes.get('groups').innerHTML,/n=1/,'retain previously verified detail on refresh failure');
+});
+
+test('market research requests serialize and skip cards closed while queued',async()=>{
+ const d=fixture(),first=d.bots.find(b=>b.id==='favorites');
+ d.bots.push({...first,id:'fav_second'}, {...first,id:'fav_closed'});
+ const {context}=setup(d),calls=[];let release;
+ context.demoCall=async path=>{
+  calls.push(path);if(calls.length===1)await new Promise(resolve=>{release=resolve});
+  const id=path.split('=')[1];return {folder_id:'favorites',bots:{[id]:{entry_timing:[]}}};
+ };
+ const pending=vm.runInContext("openMarkets.add('favorites');openMarkets.add('fav_second');openMarkets.add('fav_closed');Promise.all([loadBotResearch('favorites'),loadBotResearch('fav_second'),loadBotResearch('fav_closed')])",context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.length,1);
+ vm.runInContext("openMarkets.delete('fav_closed')",context);release();await pending;
+ assert.deepEqual(calls,['shadow/research-folder/favorites?bot=favorites','shadow/research-folder/favorites?bot=fav_second']);
 });
 
 test('statistics-backed Favorites renders a category-separated 5-cent by time matrix with sparse and fallback labels',()=>{

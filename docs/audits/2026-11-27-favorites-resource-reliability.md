@@ -277,3 +277,14 @@ deduplicating log IDs (timestamp fallback) without requiring a Render failure.
 Regression coverage includes multiple same-instance recoveries, repeated
 overlapping inputs and no false classification as provider crashes. No new
 scheduled task, LIVE, financial, cost or eligibility changes are included.
+
+
+### December 1: research download growth and bounded UI requests
+
+API logs at 22:49 UTC show `favorites_research_oversize`: 9,097,699 decoded bytes exceed the existing 8,388,608-byte safety boundary. Cloudflare recorded upstream 5xx separately from CPU failures. This is an API payload failure, not evidence of a Render process crash.
+
+The regular Favorites overview already receives complete category matrices in the workspace collector summaries. Stop downloading all 75 bots raw event evidence on every poll. Fetch complete raw research only for open individual market cards, with serialized requests and a 30-second refresh interval. Select the requested bot before held-return derivation and serialization; retain owner authentication, identifier validation, wire/decoded caps and compressed response checksums. Preserve the legacy full-folder endpoint for compatibility. Historical storage and trading eligibility are unchanged. Failed refreshes explicitly label retained detail as previously loaded.
+
+Reproduction: a synthetic three-bot 9.3 MB folder returns 503, while each complete 3.1 MB bot response succeeds through the existing gzip/base64 transport (4,371 wire bytes for this compressible fixture). All source values remain unchanged. This synthetic compression ratio does not represent production data. Local verification: 25 API tests (Windows resource-module shim), 92 strategy UI tests (in-memory CRLF normalization), and 74 gateway/client tests. UI coverage includes refresh failure, request serialization, and cancellation of queued requests for closed cards. Hosted Linux suite and deployed API/UI verification remain required.
+
+Processing PR #376 is live on instance `b9dpb` since 23:04:31 UTC; no `trading_router_recovery` logs were found through 23:18 UTC. This short interval does not prove extended stability. Remaining investigation includes discovery backpressure/read cooldown and optional financial-history query timeouts. API must deploy before the new frontend. Use `[skip render]` to avoid restarting the processing worker for this read-path-only release.

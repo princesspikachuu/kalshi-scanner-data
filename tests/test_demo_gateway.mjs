@@ -642,6 +642,7 @@ test('Favorites research above the old wire limit reaches the browser intact usi
    return new Response(JSON.stringify(envelope),{headers:{'content-type':'application/json','x-pocket-favorites-research-contract':'demo-v1','x-pocket-workspace-encoding':'gzip-base64-v1'}});
   }});
   assert.deepEqual(await demoCall('shadow/research-folder/favorites'),payload);
+  assert.deepEqual(await demoCall('shadow/research-folder/favorites?bot=fav_btc'),payload);
  }finally{globalThis.fetch=originalFetch}
 });
 

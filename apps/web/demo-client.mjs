@@ -48,7 +48,7 @@ export async function readDemoResponse(response){
 
 export async function demoCall(path,body){
  const workspace=body===undefined&&/^shadow\/workspace(?:\?|$)/.test(path);
- const dashboard=workspace||body===undefined&&path==='shadow/research-folder/favorites';
+ const dashboard=workspace||body===undefined&&/^shadow\/research-folder\/favorites(?:\?|$)/.test(path);
  const headers={accept:'application/json'};
  if(dashboard)headers['x-pocket-workspace-encoding']='gzip-base64-v1';
  if(body!==undefined){headers['content-type']='application/json';headers['x-csrf-token']=cookieValue(document.cookie,'__Host-pocket_csrf')||''}
