@@ -684,12 +684,17 @@ def install_shadow(app,auth,mutate,pool):
 
     @app.get('/demo/shadow/research-folder/{identifier}')
     def research_folder_details(identifier:str,request:Request):
-        auth(request);query(request)
+        auth(request);query(request,('bot',))
         if identifier not in ('favorites','favorites_statistics'):raise HTTPException(422,'Invalid research folder')
+        selected=request.query_params.get('bot')
+        if selected is not None and (identifier!='favorites' or not re.fullmatch('[a-z0-9_]{1,40}',selected)):
+            raise HTTPException(422,'Invalid research bot')
         row=store.get('shadow/status');status=row['progress'] if row else {}
         folder=status.get('experiments',{}).get(identifier,{})
+        metrics=folder.get('bots',{})
+        if selected is not None and selected not in metrics:raise HTTPException(404,'Research bot not available')
         out={}
-        for bot_id,metric in folder.get('bots',{}).items():
+        for bot_id,metric in ([(selected,metrics[selected])] if selected is not None else metrics.items()):
             if not re.fullmatch('[a-z0-9_]{1,40}',str(bot_id)):continue
             research={}
             for key in ('entry_timing','calibration'):
