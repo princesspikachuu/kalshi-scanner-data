@@ -80,7 +80,7 @@ async function loadBotResearch(id){
   folderResearch.set('favorites',{...(folderResearch.get('favorites')||{}),[id]:result.bots[id]});
   botResearchLoadedAt.set(id,Date.now());botResearchErrors.delete(id);
  }catch(error){botResearchErrors.set(id,error.message)}
- finally{loadingBotResearch.delete(id);if(data)draw()}
+ finally{botResearchAttemptedAt.set(id,Date.now());loadingBotResearch.delete(id);if(data)draw()}
 }
 function favoriteBotTimingMarkup(bot,...args){
  if(bot.folder_id==='favorites'&&favoriteTableMode==='detailed'&&!botResearchLoadedAt.has(bot.id)&&!bot.experiment?.entry_timing?.length){
