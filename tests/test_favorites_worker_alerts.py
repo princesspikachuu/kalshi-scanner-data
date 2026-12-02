@@ -16,6 +16,30 @@ def snapshot(now=NOW):
 
 
 class FavoritesWorkerAlertsTests(unittest.TestCase):
+    def test_archive_parked_is_detected_without_a_provider_crash(self):
+        state={}
+        data=dict(snapshot(),archive_retention_expected=True,logs=[
+            dict(timestamp=iso(NOW-500),event='held_retention_parked')])
+        alerts=evaluate(state,data)
+        self.assertTrue(any(a['signal']=='archive_retention_health' and a['tier']==2
+                            for a in alerts))
+        self.assertFalse(any(a['signal']=='render_worker_crash' for a in alerts))
+        self.assertFalse(any(a['signal']=='archive_retention_health'
+                            for a in evaluate(state,data)))
+        recovered=dict(data,logs=data['logs']+[
+            dict(timestamp=iso(NOW),event='shadow_diagnostic_retention',mode='execute')])
+        self.assertTrue(any(a['signal']=='archive_retention_health' and a['tier']==0
+                            for a in evaluate(state,recovered)))
+
+    def test_archive_health_requires_explicit_collection_and_execution_evidence(self):
+        self.assertFalse(any(a['signal']=='archive_retention_health'
+                             for a in evaluate({},snapshot())))
+        for logs in ([],[dict(timestamp=iso(NOW-661),event='held_retention_parked')],
+                     [dict(timestamp=iso(NOW),event='shadow_diagnostic_retention',mode='preview')]):
+            alerts=evaluate({},dict(snapshot(),archive_retention_expected=True,logs=logs))
+            self.assertTrue(any(a['signal']=='archive_retention_health' and a['tier']==1
+                                for a in alerts))
+
     def test_same_instance_router_recoveries_detected_without_render_failure(self):
         state = {}
         rows = [dict(id=ident, timestamp=iso(NOW-age),
