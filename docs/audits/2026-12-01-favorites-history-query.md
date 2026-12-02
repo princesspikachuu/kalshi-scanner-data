@@ -1,0 +1,9 @@
+# Historical report aggregation optimization
+
+Internal, read-only profiling compared the current API financial aggregation with a flat-record variant against the same live snapshot/current-cycle/revision/reset parameters. Original: 2,502.87 ms, 54 rows. Flat record: 251.39 ms, 54 rows. Result digest identical: 2181ef0361ba111c6618ef8d570fdcb84f796bbe81382e31e7b98e294191e807. This is a paired live sample, not a peak-load or long-duration guarantee.
+
+The original query repeatedly extracts monetary/quality fields from potentially large JSONB reports across five window rows. Project the required fields once using jsonb_to_record, materialize only those flat text fields, and then aggregate. Retain the original historical predicates, current-cycle overrides, source rows, parameter order, numeric/boolean casts, revision checks, quality exclusions and financial loss inclusion. Text projection preserves short-circuit casts for legacy current-cycle validity/revision fields. No cache, history truncation or new financial approximation is introduced.
+
+Regression coverage uses large report bodies and checks losses, fees, separate quality metrics, reset/snapshot boundaries, current-cycle overrides, old revisions, 1H/6H/24H windows, null denominators and full-history short-circuit behavior. Existing hosted financial reconciliation tests remain required. Local dashboard/history transport checks pass; actual PostgreSQL checks and live API deployment/owner verification are pending.
+
+This is API-only read-path work. Keep [skip render] in the merge title and manually deploy only the API after checks pass. The existing processing run must continue. The API deployment also loads PR #379's literal catalog-predicate guard; the worker already benefits from the installed index through its old custom plan. Verify historical-report degradation actually clears, and check period-performance SQL separately if it remains delayed.
