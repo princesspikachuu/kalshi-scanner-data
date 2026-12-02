@@ -4,6 +4,25 @@ Only flat text fields are materialized. Existing numeric/boolean casts remain
 inside their original predicates and aggregates. Non-object legacy values keep
 the old null-field behavior rather than failing record expansion.
 """
+from contextlib import contextmanager
+
+
+@contextmanager
+def report_scan_plan(connection):
+    """Avoid scattered heap reads for the severely underestimated report range.
+
+    Keep this local to the financial read. A nested transaction restores the
+    previous setting on failure; successful reads restore it explicitly before
+    releasing their savepoint. Pool users and other dashboard queries retain
+    their original planner settings.
+    """
+    with connection.transaction():
+        previous=connection.execute('SHOW enable_indexscan').fetchone()['enable_indexscan']
+        connection.execute('SET LOCAL enable_indexscan=off')
+        yield
+        connection.execute("SELECT set_config('enable_indexscan',%s,true)",(previous,))
+
+
 FINANCIAL_METRICS_SQL = """WITH history AS (
     SELECT decoded.*,true AS reported FROM research_job j
     CROSS JOIN LATERAL jsonb_to_record(

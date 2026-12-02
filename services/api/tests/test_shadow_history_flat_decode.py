@@ -3,7 +3,7 @@ import unittest
 from decimal import Decimal as D
 from psycopg.types.json import Jsonb
 from services.api.tests import test_demo_postgres as fixture
-from services.api.shadow_history import FINANCIAL_METRICS_SQL
+from services.api.shadow_history import FINANCIAL_METRICS_SQL,report_scan_plan
 from services.paper_demo.shadow.storage import put
 
 
@@ -38,8 +38,9 @@ class FlatHistoryPostgres(unittest.TestCase):
             put(c,'demo/shadow/report/legacy-nonobject',{},[])
             def run(full=False,cycles=None):
                 cycles=current if cycles is None else cycles
-                rows=c.execute(FINANCIAL_METRICS_SQL,(list(cycles),200000,1000,
-                    Jsonb(cycles),full,Jsonb({'btc':1,'eth':1,'edge':1}),200000)).fetchall()
+                with report_scan_plan(c):
+                    rows=c.execute(FINANCIAL_METRICS_SQL,(list(cycles),200000,1000,
+                        Jsonb(cycles),full,Jsonb({'btc':1,'eth':1,'edge':1}),200000)).fetchall()
                 return {(r['bot'],r['period']):r for r in rows}
             latest=run();all_time=latest['btc','all']
             self.assertEqual(D(all_time['net_realized_pnl']),D('-1.25'))
@@ -61,3 +62,24 @@ class FlatHistoryPostgres(unittest.TestCase):
             self.assertNotIn((None,'1H'),full)
             self.assertEqual(c.execute("SELECT length(progress->>'detail') AS n FROM research_job WHERE idempotency_key='demo/shadow/report/old'").fetchone()['n'],100000)
             self.assertEqual(c.execute("SELECT progress FROM research_job WHERE idempotency_key='demo/shadow/report/legacy-nonobject'").fetchone()['progress'],[])
+
+    def test_report_plan_restores_settings_on_success_failure_and_pool_reuse(self):
+        import psycopg
+        with self.demo.pool.connection() as c:
+            c.execute('SET LOCAL enable_indexscan=on')
+            c.execute('SET LOCAL enable_seqscan=off')
+            put(c,'demo/shadow/report/plan',{},dict(ticker='plan'))
+            with report_scan_plan(c):
+                self.assertEqual(c.execute('SHOW enable_indexscan').fetchone()['enable_indexscan'],'off')
+                plan=c.execute("EXPLAIN (FORMAT JSON) SELECT progress FROM research_job WHERE idempotency_key>='demo/shadow/report/' AND idempotency_key<'demo/shadow/report/zzzz'").fetchone()['QUERY PLAN']
+                self.assertIn('Bitmap Heap Scan',str(plan))
+            self.assertEqual(c.execute('SHOW enable_indexscan').fetchone()['enable_indexscan'],'on')
+            with self.assertRaises(psycopg.errors.DivisionByZero):
+                with report_scan_plan(c):c.execute('SELECT 1/0')
+            # The original failure survives and the outer transaction is usable.
+            self.assertEqual(c.execute('SHOW enable_indexscan').fetchone()['enable_indexscan'],'on')
+            c.execute('SET LOCAL enable_indexscan=off')
+            with report_scan_plan(c):c.execute('SELECT 1')
+            self.assertEqual(c.execute('SHOW enable_indexscan').fetchone()['enable_indexscan'],'off')
+        with self.demo.pool.connection() as c:
+            self.assertEqual(c.execute('SHOW enable_indexscan').fetchone()['enable_indexscan'],'on')
