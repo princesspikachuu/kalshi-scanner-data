@@ -1,21 +1,33 @@
-"""Lossless aggregation with one flat record before the window product.
+"""Decode flat financial fields before both source filters and window aggregation.
 
-Materialize only the flat text fields; keep numeric/boolean casts in their
-original filtered expressions so legacy nulls and lazy revision checks retain
-the existing semantics. Full report documents never enter the window product.
+Only flat text fields are materialized. Existing numeric/boolean casts remain
+inside their original predicates and aggregates. Non-object legacy values keep
+the old null-field behavior rather than failing record expansion.
 """
 FINANCIAL_METRICS_SQL = """WITH history AS (
-    SELECT progress AS p,true AS reported FROM research_job
-    WHERE idempotency_key>='demo/shadow/report/' AND idempotency_key<'demo/shadow/report/zzzz'
-    AND NOT ((progress->>'ticker')=ANY(%s::text[]))
-    AND (progress->>'at')::numeric<=%s AND (progress->>'at')::numeric>=%s),
-    r AS MATERIALIZED (SELECT decoded.bot_id,decoded.bot_revision,decoded."at" AS observed_at,
-    decoded.data_valid,decoded.gross_profit,decoded.total_fees_paid,decoded.net_realized_pnl,
-    decoded.winning_contracts,decoded.closed_contracts,src.reported
-    FROM (SELECT * FROM history UNION ALL SELECT value,false FROM jsonb_each(%s::jsonb)) src
-    CROSS JOIN LATERAL jsonb_to_record(src.p) AS decoded(bot_id text,bot_revision text,"at" text,
-        data_valid text,gross_profit text,total_fees_paid text,net_realized_pnl text,
-        winning_contracts text,closed_contracts text)),
+    SELECT decoded.*,true AS reported FROM research_job j
+    CROSS JOIN LATERAL jsonb_to_record(
+        CASE WHEN jsonb_typeof(j.progress)='object' THEN j.progress ELSE '{}'::jsonb END
+    ) AS decoded(ticker text,bot_id text,bot_revision text,"at" text,data_valid text,
+        gross_profit text,total_fees_paid text,net_realized_pnl text,
+        winning_contracts text,closed_contracts text)
+    WHERE j.idempotency_key>='demo/shadow/report/' AND j.idempotency_key<'demo/shadow/report/zzzz'
+    AND NOT (decoded.ticker=ANY(%s::text[]))
+    AND (decoded."at")::numeric<=%s AND (decoded."at")::numeric>=%s),
+    r AS MATERIALIZED (
+        SELECT bot_id,bot_revision,"at" AS observed_at,data_valid,gross_profit,
+            total_fees_paid,net_realized_pnl,winning_contracts,closed_contracts,reported
+        FROM history
+        UNION ALL
+        SELECT decoded.bot_id,decoded.bot_revision,decoded."at" AS observed_at,
+            decoded.data_valid,decoded.gross_profit,decoded.total_fees_paid,
+            decoded.net_realized_pnl,decoded.winning_contracts,decoded.closed_contracts,false
+        FROM jsonb_each(%s::jsonb) e
+        CROSS JOIN LATERAL jsonb_to_record(
+            CASE WHEN jsonb_typeof(e.value)='object' THEN e.value ELSE '{}'::jsonb END
+        ) AS decoded(ticker text,bot_id text,bot_revision text,"at" text,data_valid text,
+            gross_profit text,total_fees_paid text,net_realized_pnl text,
+            winning_contracts text,closed_contracts text)),
     windows(period,seconds,full_history) AS (VALUES ('account',NULL::integer,true),
         ('all',NULL::integer,false),('1H',3600,false),('6H',21600,false),('24H',86400,false))
     SELECT bot_id AS bot,period,

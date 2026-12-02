@@ -35,6 +35,7 @@ class FlatHistoryPostgres(unittest.TestCase):
         with self.demo.pool.connection() as c:
             for ticker,report in reports.items():
                 put(c,'demo/shadow/report/'+ticker,{},dict(report,ticker=ticker))
+            put(c,'demo/shadow/report/legacy-nonobject',{},[])
             def run(full=False,cycles=None):
                 cycles=current if cycles is None else cycles
                 rows=c.execute(FINANCIAL_METRICS_SQL,(list(cycles),200000,1000,
@@ -52,8 +53,11 @@ class FlatHistoryPostgres(unittest.TestCase):
             self.assertIsNone(latest['eth','all']['win_rate'])
             # Full-history filters bypass revision casts as before, and current
             # cycles never enter reported data-validity counts/casts.
-            full=run(True,dict(current,edge=dict(current['held'],bot_id='edge',bot_revision='legacy')))
+            full=run(True,dict(current,edge=dict(current['held'],bot_id='edge',bot_revision='legacy'),nonobject=[]))
             self.assertEqual(D(full['btc','all']['net_realized_pnl']),D('1.25'))
             self.assertEqual(D(full['btc','24H']['net_realized_pnl']),D('-.5'))
             self.assertEqual(full['edge','all']['cycles'],0)
+            self.assertEqual(D(full[None,'all']['net_realized_pnl']),0)
+            self.assertNotIn((None,'1H'),full)
             self.assertEqual(c.execute("SELECT length(progress->>'detail') AS n FROM research_job WHERE idempotency_key='demo/shadow/report/old'").fetchone()['n'],100000)
+            self.assertEqual(c.execute("SELECT progress FROM research_job WHERE idempotency_key='demo/shadow/report/legacy-nonobject'").fetchone()['progress'],[])
