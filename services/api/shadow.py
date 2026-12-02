@@ -1,4 +1,5 @@
 """Owner-authenticated shadow controls and durable results; virtual money only."""
+from .shadow_history import FINANCIAL_METRICS_SQL
 import csv,io,json,time,hashlib,gzip,base64,math,re
 from uuid import uuid4
 from decimal import Decimal as D
@@ -557,30 +558,7 @@ def install_shadow(app,auth,mutate,pool):
                     # exceeded PostgreSQL's 5s statement timeout under paper activity.
                     # Financial results include every paper trade. Data quality is a
                     # separate count; it must never make a real simulated loss disappear.
-                    financial=historical_read(c,'financial_metrics',"""WITH history AS (
-                        SELECT progress AS p,true AS reported FROM research_job
-                        WHERE idempotency_key>='demo/shadow/report/' AND idempotency_key<'demo/shadow/report/zzzz'
-                        AND NOT ((progress->>'ticker')=ANY(%s::text[]))
-                        AND (progress->>'at')::numeric<=%s AND (progress->>'at')::numeric>=%s),
-                        r AS (SELECT * FROM history UNION ALL SELECT value,false FROM jsonb_each(%s::jsonb)),
-                        windows(period,seconds,full_history) AS (VALUES ('account',NULL::integer,true),
-                            ('all',NULL::integer,false),('1H',3600,false),('6H',21600,false),('24H',86400,false))
-                        SELECT p->>'bot_id' AS bot,period,
-                        count(*) FILTER(WHERE reported AND (p->>'data_valid')::boolean) AS cycles,
-                        count(*) FILTER(WHERE reported AND NOT (p->>'data_valid')::boolean) AS excluded_cycles,
-                        coalesce(sum((p->>'gross_profit')::numeric),0)::text AS gross_profit,
-                        coalesce(sum((p->>'total_fees_paid')::numeric),0)::text AS fees,
-                        coalesce(sum((p->>'net_realized_pnl')::numeric),0)::text AS net_realized_pnl,
-                        (100*sum((p->>'winning_contracts')::numeric)/nullif(sum((p->>'closed_contracts')::numeric),0))::text AS win_rate,
-                        coalesce(sum((p->>'gross_profit')::numeric) FILTER(WHERE reported AND (p->>'data_valid')::boolean),0)::text AS quality_gross_profit,
-                        coalesce(sum((p->>'total_fees_paid')::numeric) FILTER(WHERE reported AND (p->>'data_valid')::boolean),0)::text AS quality_fees,
-                        coalesce(sum((p->>'net_realized_pnl')::numeric) FILTER(WHERE reported AND (p->>'data_valid')::boolean),0)::text AS quality_net_realized_pnl,
-                        (100*sum((p->>'winning_contracts')::numeric) FILTER(WHERE reported AND (p->>'data_valid')::boolean)/
-                         nullif(sum((p->>'closed_contracts')::numeric) FILTER(WHERE reported AND (p->>'data_valid')::boolean),0))::text AS quality_win_rate
-                        FROM r CROSS JOIN windows
-                        WHERE (full_history OR %s OR (p->>'bot_revision')::integer=coalesce((%s::jsonb->>(p->>'bot_id'))::integer,-1))
-                        AND (seconds IS NULL OR (p->>'at')::numeric>=%s-seconds)
-                        GROUP BY p->>'bot_id',period""",(list(current),snapshot_at,reset_at,Jsonb(current),latest=='full',Jsonb(revisions),snapshot_at)).fetchall()
+                    financial=historical_read(c,'financial_metrics',FINANCIAL_METRICS_SQL,(list(current),snapshot_at,reset_at,Jsonb(current),latest=='full',Jsonb(revisions),snapshot_at)).fetchall()
                 historical_sql_ms=(time.monotonic()-historical_sql_started)*1000
                 if historical_sql_ms>1000:
                     print(json.dumps(dict(event='shadow_workspace_query_cost',historical_sql_ms=round(historical_sql_ms,1),source='legacy_report_history')),flush=True)
