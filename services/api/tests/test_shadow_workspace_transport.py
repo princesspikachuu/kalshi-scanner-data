@@ -78,6 +78,21 @@ class LearningDiagnostics(unittest.TestCase):
         self.assertEqual(x['decision_counts']['insufficient_samples'],7)
 
 class WorkspaceTransport(unittest.TestCase):
+    def test_large_card_research_is_not_derived_only_to_be_discarded(self):
+        from unittest.mock import patch
+        rows=[dict(price='.8',outcome_events={'event-'+str(i):1}) for i in range(9)]
+        payload=dict(status={},folders=[],bots=[dict(id='fav',folder_id='favorites',
+            experiment=dict(attempts=12,entry_timing=rows))])
+        original=deepcopy(payload)
+        with patch('services.paper_demo.shadow.regular_favorites_hold_research.regular_favorites_held_row',
+                   side_effect=AssertionError('Discarded card rows must not be derived')):
+            result=json.loads(workspace_response(payload).body)
+        self.assertEqual(result['bots'][0]['experiment'],dict(attempts=12))
+        self.assertEqual(payload,original)
+        # The existing detail transport still retains every source row.
+        detail=dict(folder_id='favorites',bots={'fav':dict(entry_timing=rows)})
+        self.assertEqual(json.loads(favorites_research_response(detail).body),detail)
+
     def test_favorites_timed_crypto_aggregates_survive_compaction_with_retired_history(self):
         def entry(series,market_type,contracts):
             # Distinct confirmed settlement identities, not a synthetic

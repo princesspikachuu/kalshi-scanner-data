@@ -8,6 +8,19 @@ from services.paper_demo.shadow.favorite_single import (
 
 
 class SingleFavoritesBucketTests(unittest.TestCase):
+    def test_shared_event_missing_attribution_does_not_contaminate_other_bot_view(self):
+        bots={'btc':dict(entry_timing=[self.row(cost='8',net='2')]),
+              'eth':dict(entry_timing=[self.row(cost='0',net='NaN',outcome=0)])}
+        original=deepcopy(bots)
+        result=self.summary(bots)
+        category=result['rows']['crypto-15m']
+        self.assertEqual((category['resolved_events'],category['return_observations'],
+                          category['incomplete_events'],category['event_wins']),(1,0,1,0))
+        self.assertEqual(D(result['by_bot']['btc']['average_return_pct']),25)
+        self.assertEqual(result['by_bot']['btc']['incomplete_events'],0)
+        self.assertEqual(result['by_bot']['eth']['return_observations'],0)
+        self.assertEqual(bots,original)
+
     def row(self, event='event-a', cost='7.5', net='2.5', outcome=1,
             price='.75', horizon='5–10m', estimated=False):
         return dict(price=price, horizon=horizon,

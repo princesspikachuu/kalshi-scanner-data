@@ -341,11 +341,10 @@ def workspace_response(payload,*,compressed=False,request_started=None):
             if experiment.get('scalper') is None:
                 for key in ('entry_timing','calibration'):
                     rows=experiment.get(key)
-                    if (key=='entry_timing' and bot.get('folder_id')=='favorites'
-                            and isinstance(rows,list)):
-                        from services.paper_demo.shadow.regular_favorites_hold_research import regular_favorites_held_row
-                        rows=[regular_favorites_held_row(row) for row in rows]
                     if isinstance(rows,list) and len(rows)<=8:
+                        if key=='entry_timing' and bot.get('folder_id')=='favorites':
+                            from services.paper_demo.shadow.regular_favorites_hold_research import regular_favorites_held_row
+                            rows=[regular_favorites_held_row(row) for row in rows]
                         try:
                             encoded=json.dumps(rows,default=str,separators=(',',':'),
                                 ensure_ascii=False,allow_nan=False).encode('utf-8')

@@ -40,6 +40,11 @@ def _critical90(df):
 
 def _collect(target, row):
     """Every resolved event counts once; add costs and hold returns across bins."""
+    _collect_many((target,),row)
+
+
+def _collect_many(targets, row):
+    """Parse one row once when category and bot views need the same evidence."""
     outcomes = row.get('outcome_events')
     if not isinstance(outcomes, dict):
         return
@@ -49,23 +54,22 @@ def _collect(target, row):
         if outcome not in (0, 1, '0', '1'):
             continue
         key = str(event)
-        result = target.setdefault(key, {
-            'outcome': 1, 'cost': D(0), 'net': D(0),
-            'missing': False, 'estimated': False
-        })
-        result['outcome'] = min(result['outcome'], int(outcome))
         value = attributed.get(event)
-        if not isinstance(value, dict):
-            result['missing'] = True
-            continue
-        cost = _finite_decimal(value.get('cost'))
-        net = _finite_decimal(value.get('net'))
-        if cost is None or cost <= 0 or net is None:
-            result['missing'] = True
-            continue
-        result['cost'] += cost
-        result['net'] += net
-        result['estimated'] |= bool(value.get('estimated'))
+        cost = _finite_decimal(value.get('cost')) if isinstance(value,dict) else None
+        net = _finite_decimal(value.get('net')) if isinstance(value,dict) else None
+        valid = cost is not None and cost > 0 and net is not None
+        for target in targets:
+            result = target.setdefault(key, {
+                'outcome': 1, 'cost': D(0), 'net': D(0),
+                'missing': False, 'estimated': False
+            })
+            result['outcome'] = min(result['outcome'], int(outcome))
+            if not valid:
+                result['missing'] = True
+                continue
+            result['cost'] += cost
+            result['net'] += net
+            result['estimated'] |= bool(value.get('estimated'))
 
 
 def _report(events, min_uncertainty_samples=2):
@@ -120,8 +124,7 @@ def summarize_single(folder_bots, profiles, category_for):
         for row in metric.get('entry_timing') or []:
             if not isinstance(row, dict):
                 continue
-            _collect(category_events, row)
-            _collect(bot_events, row)
+            _collect_many((category_events,bot_events),row)
         per_bot[str(bot_id)] = _report(bot_events, MIN_HOLD_RETURN_UNCERTAINTY_EVENTS)
     return dict(rows={kind: _report(events, MIN_HOLD_RETURN_UNCERTAINTY_EVENTS) for kind, events in categories.items()},
                 by_bot=per_bot)
