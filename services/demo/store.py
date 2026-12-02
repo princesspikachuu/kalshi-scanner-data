@@ -33,11 +33,15 @@ class DemoStore:
         # Match the prefix index order. UUID ordering can make PostgreSQL walk
         # the whole job primary key looking for a sparse control namespace.
         prefix=self.namespace+'/shadow/bot/'
+        # A literal predicate lets PostgreSQL use the operator-installed partial
+        # index even after psycopg switches to a generic prepared plan. The
+        # locale-sensitive range alone also visits neighboring history keys.
+        predicate="starts_with(idempotency_key,'demo/shadow/bot/')" if self.namespace=='demo' else 'starts_with(idempotency_key,%s)'
+        params=(prefix,prefix+'zzzz',limit) if self.namespace=='demo' else (prefix,prefix+'zzzz',prefix,limit)
         with self.pool.connection() as c:
             return c.execute("""SELECT id::text,idempotency_key,parameters,progress,created_at,finished_at
                 FROM research_job WHERE idempotency_key >= %s AND idempotency_key < %s
-                AND starts_with(idempotency_key,%s) ORDER BY idempotency_key LIMIT %s""",
-                (prefix,prefix+'zzzz',prefix,limit)).fetchall()
+                AND """+predicate+" ORDER BY idempotency_key LIMIT %s",params).fetchall()
 
     def indexed_control_rows(self,prefix,limit=100):
         """Use the idempotency-key B-tree for bounded stable control catalogs.
