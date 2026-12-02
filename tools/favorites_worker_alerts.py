@@ -100,6 +100,22 @@ def evaluate(state, snapshot):
     def current(rows):
         return rows[-1][1] if rows and now - rows[-1][0] <= 300 else None
 
+    # Opt-in: callers must explicitly collect the isolated archive service's
+    # logs. A live-but-parked maintenance process is not a provider crash.
+    if snapshot.get('archive_retention_expected') is True:
+        archive = sorted((item for name in ('shadow_diagnostic_retention',
+                         'held_retention_stopped', 'held_retention_parked')
+                         for item in fresh(name)), key=lambda item: item[0])
+        last_archive = archive[-1][1] if archive and now - archive[-1][0] <= 660 else None
+        if last_archive is None:
+            transition('archive_retention_health', 1, state='telemetry_stale')
+        elif last_archive['event'] in ('held_retention_stopped', 'held_retention_parked'):
+            transition('archive_retention_health', 2, state='parked')
+        elif last_archive.get('mode') == 'execute':
+            transition('archive_retention_health', 0, state='executing')
+        else:
+            transition('archive_retention_health', 1, state='execution_unverified')
+
     # A caught router exception reinitializes trading inside the same Render
     # instance, so it does not produce a provider server_failed event.
     seen_recoveries = state.setdefault('router_recovery_ids', {})

@@ -1,5 +1,6 @@
 """Archive-only supervision cannot restart trading or retry failed reclamation."""
 import os
+import json
 import unittest
 from unittest.mock import MagicMock,patch
 
@@ -42,7 +43,7 @@ class HeldRetentionTests(unittest.TestCase):
     def test_every_recovery_or_backup_overlap_is_rejected_before_io(self):
         for key in (*ONE_SHOTS,'MT_ARCHIVE_RECOVERY_LOOP','MT_CONTROL_BACKUP_V2_ENABLED'):
             with self.subTest(key=key),patch.object(r,'ConnectionPool') as pool, \
-                 patch.object(r,'object_store') as objects,patch.object(r,'park_until_stopped'), \
+                 patch.object(r,'object_store') as objects,patch.object(r,'_park_failed_retention'), \
                  patch('builtins.print'):
                 r.run_held_worker(Stop(),dict(environment(),**{key:'true'}))
                 pool.assert_not_called();objects.assert_not_called()
@@ -61,7 +62,7 @@ class HeldRetentionTests(unittest.TestCase):
         with patch.object(r,'ConnectionPool'),patch.object(r,'verify_scoped_role') as role, \
              patch.object(r.psycopg,'connect') as connect, \
              patch.object(r,'object_store',return_value=objects), \
-             patch.object(r,'cycle') as cycle,patch.object(r,'park_until_stopped') as park, \
+             patch.object(r,'cycle') as cycle,patch.object(r,'_park_failed_retention') as park, \
              patch('builtins.print') as printed:
             lease=connect.return_value.__enter__.return_value
             claim_attempts=0
@@ -96,6 +97,27 @@ class HeldRetentionTests(unittest.TestCase):
         cycle.assert_called_once();park.assert_called_once()
         objects.client.close.assert_called_once()
         self.assertNotIn('secret-test-only',str(printed.call_args_list))
+        failure = next(json.loads(call.args[0]) for call in printed.call_args_list
+                       if json.loads(call.args[0])['event']=='held_retention_stopped')
+        self.assertEqual(failure['stage'],'cycle')
+        self.assertEqual(failure['reason_code'],'operation_failed')
+        self.assertEqual(park.call_args.args[1]['stage'],'cycle')
+
+    def test_parked_status_repeats_without_io_or_retry_and_stops_promptly(self):
+        stop=Stop()
+        def wait(seconds):
+            stop.waits.append(seconds)
+            if len(stop.waits)==2:stop.stopped=True
+        stop.wait=wait
+        with patch.object(r,'ConnectionPool') as pool,patch.object(r,'object_store') as objects, \
+             patch('builtins.print') as printed:
+            r._park_failed_retention(stop,dict(stage='cycle',error_type='RuntimeError',
+                                             reason_code='logical_capacity_guard'))
+        pool.assert_not_called();objects.assert_not_called()
+        self.assertEqual(stop.waits,[300,300])
+        self.assertEqual(len(printed.call_args_list),2)
+        self.assertTrue(all(json.loads(call.args[0])['event']=='held_retention_parked'
+                            for call in printed.call_args_list))
 
     def test_lost_lease_prevents_any_archive_cycle(self):
         _,_,cycle,park,_,_=self.harness(lost_lease=True)

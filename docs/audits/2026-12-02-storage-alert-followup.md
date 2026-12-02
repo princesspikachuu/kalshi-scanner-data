@@ -27,3 +27,11 @@ The current R2 overview showed 656.59k objects / 3.29 GB and no billable usage. 
 ## Outstanding acceptance work
 
 Diagnose the stopped maintenance path with sanitized stage/reason diagnostics; verify current physical/WAL and R2 operation headroom before any bounded lossless archival. Detect parked maintenance independently of process crashes. Complete an event-ID-based external delivery path without recreating the removed Codex schedule or raising hosting cost. Confirm actual inbox delivery non-disruptively. Preserve all observations, finance, settlements, safety gates and eligibility rules; LIVE remains disabled.
+
+## Parked-maintenance observability fix
+
+The follow-up change adds source-owned execution stages, the existing sanitized failure classifier (no arbitrary exception text), and a specific logical-capacity guard reason. After resources close, failed held retention emits held_retention_parked every 300 seconds and remains parked until shutdown. This adds no database query, R2 request, reclamation retry or trading execution. It preserves the existing error hold and lease behavior.
+
+The offline evaluator accepts archive_retention_expected=true only when its caller explicitly collects the isolated collector's logs. Parked/stopped maintenance raises tier 2, stale telemetry (>660 seconds) or preview-only evidence raises tier 1; a fresh successful execute-cycle receipt resolves the signal. Default callers are unchanged. These signals are evaluated separately from provider server_failed events.
+
+Local focused validation: 23 tests passed, one disposable-PostgreSQL test skipped locally. Coverage includes repeated parked status without I/O, stop handling, secret redaction, failure stage, lease loss, no automatic reclaim retry, stale telemetry, preview not proving execution, and recovery transitions. Production deployment remains gated: deploying the held collector with its currently enabled archive flag would resume writes, so publishing this code alone must not be described as an active production monitor or resolved storage incident.

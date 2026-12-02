@@ -18,7 +18,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from services.demo.maintenance import object_store
+from services.demo.maintenance import object_store, failure_details
 from services.demo.shadow_archive_automatic import database_bytes, verify_scoped_role
 from services.demo.shadow_archive_automatic import park_until_stopped
 from services.demo.shadow_archive_recovery import (
@@ -205,6 +205,19 @@ def cycle(pool, objects, cursors, *, now, capacity_gb, execute=False,
     return report
 
 
+def _park_failed_retention(stop, details):
+    """Keep reclamation disabled, but make a parked process observable.
+
+    No database/R2 work or retry occurs here. Repeat the sanitized failure so
+    finite log lookbacks can detect it after the original line has expired.
+    """
+    while not stop.is_set():
+        print(json.dumps(dict(event='held_retention_parked',
+                              action='operator_review_required', **details)),
+              file=sys.stderr, flush=True)
+        stop.wait(300)
+
+
 def run_held_worker(stop, env=None):
     """Supervised archive-only mode. Errors park instead of causing crash retries.
 
@@ -214,12 +227,16 @@ def run_held_worker(stop, env=None):
     """
     env = os.environ if env is None else env
     objects = None
+    failed = None
+    stage = 'configuration'
     try:
         validate_held_worker(env)
         url,capacity = settings(env,True)
+        stage = 'database_role'
         with ConnectionPool(url,min_size=1,max_size=1,timeout=6,
                             kwargs=dict(row_factory=dict_row,connect_timeout=5)) as pool:
             verify_scoped_role(pool)
+            stage = 'lease'
             with psycopg.connect(url,autocommit=True,row_factory=dict_row,connect_timeout=5,
                                  options='-c statement_timeout=5000 -c lock_timeout=1000') as lease:
                 while not stop.is_set():
@@ -231,6 +248,7 @@ def run_held_worker(stop, env=None):
                     stop.wait(5)
                 if stop.is_set():
                     return
+                stage = 'object_store'
                 objects = object_store(env)
                 print(json.dumps(dict(event='held_retention_started',hot_hours=24,
                                       interval_seconds=60,raw_page_size=100,pages=10)),flush=True)
@@ -245,7 +263,9 @@ def run_held_worker(stop, env=None):
 
                 cursors = {}
                 while not stop.is_set():
+                    stage = 'safety_check'
                     safety_check()
+                    stage = 'cycle'
                     report=cycle(pool,objects,cursors,now=time.time(),capacity_gb=capacity,
                                  execute=True,pages=10,age_hours=24,raw_page_size=100,
                                  packed_page_size=2,stopped=stop.is_set,safety_check=safety_check)
@@ -253,7 +273,11 @@ def run_held_worker(stop, env=None):
                     print(json.dumps(report,sort_keys=True),flush=True)
                     stop.wait(60)
     except Exception as error:
-        print(json.dumps(dict(event='held_retention_stopped',error_type=type(error).__name__,
+        failed = failure_details(error, stage)
+        # Only source-owned exact messages may add a more specific reason.
+        if type(error) is RuntimeError and str(error) == 'Logical capacity guard exceeded':
+            failed['reason_code'] = 'logical_capacity_guard'
+        print(json.dumps(dict(event='held_retention_stopped', **failed,
                               action='operator_review_required')),file=sys.stderr,flush=True)
     finally:
         if objects is not None:
@@ -262,7 +286,10 @@ def run_held_worker(stop, env=None):
             except Exception as error:
                 print(json.dumps(dict(event='held_retention_close_failed',
                                       error_type=type(error).__name__)),file=sys.stderr,flush=True)
-    park_until_stopped(stop)
+    if failed is not None:
+        _park_failed_retention(stop, failed)
+    else:
+        park_until_stopped(stop)
 
 
 def main(argv=None):
