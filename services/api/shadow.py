@@ -1,5 +1,5 @@
 """Owner-authenticated shadow controls and durable results; virtual money only."""
-from .shadow_history import FINANCIAL_METRICS_SQL
+from .shadow_history import FINANCIAL_METRICS_SQL,report_scan_plan
 import csv,io,json,time,hashlib,gzip,base64,math,re
 from uuid import uuid4
 from decimal import Decimal as D
@@ -548,7 +548,7 @@ def install_shadow(app,auth,mutate,pool):
         if not historical_metrics_delayed:
             try:
                 historical_sql_started=time.monotonic()
-                with pool.connection() as c:
+                with pool.connection() as c,report_scan_plan(c):
                     # This DISTINCT ON historical scan was repeatedly canceled at 5s.
                     # The initial dashboard intentionally drops latest_report from its
                     # wire response. Do not scan all reports just to build cards.
