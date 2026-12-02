@@ -79,6 +79,7 @@ class DiagnosticRetentionTests(unittest.TestCase):
     def test_preview_and_failure_do_not_delete_or_advance_cursor(self):
         cursors = {}; row = fixtures.ShadowArchiveRecoveryTests().row()
         with patch.object(retention, 'database_bytes', return_value=9_000_000_000), patch.object(
+                retention, 'select_raw_page', return_value=([row], None, 1, False)), patch.object(
                 retention, 'select_page', return_value=([row], retention.PREFIX+'x', 1, False)), patch.object(
                 retention, 'reclaim_page') as reclaim:
             report = retention.cycle(MagicMock(), None, cursors, now=1, capacity_gb=15, pages=1)
@@ -88,6 +89,7 @@ class DiagnosticRetentionTests(unittest.TestCase):
         self.assertIsNone(report['physical_bytes_freed'])
         cursors = {}
         with patch.object(retention, 'database_bytes', return_value=9_000_000_000), patch.object(
+                retention, 'select_raw_page', return_value=([row], None, 1, False)), patch.object(
                 retention, 'verify_scoped_role'), patch.object(retention, 'select_page',
                 return_value=([row], retention.PREFIX+'x', 1, False)), patch.object(
                 retention, 'reclaim_page', side_effect=RuntimeError('concurrent modification')):
@@ -97,9 +99,11 @@ class DiagnosticRetentionTests(unittest.TestCase):
 
     def test_empty_namespace_does_not_repeat_within_cycle_and_capacity_blocks_mutation(self):
         with patch.object(retention, 'database_bytes', return_value=9_000_000_000), patch.object(
+                retention, 'select_raw_page', return_value=([], None, 0, True)) as raw, patch.object(
                 retention, 'select_page', side_effect=lambda _, p, *a, **k: ([], p, 0, True)) as select:
             report = retention.cycle(MagicMock(), None, {}, now=1, capacity_gb=15)
-        self.assertEqual(select.call_count, 2)
+        self.assertEqual(select.call_count, 1)
+        self.assertEqual(raw.call_count, 1)
         self.assertEqual(report['completed_passes'], 2)
         with patch.object(retention, 'database_bytes', return_value=13_000_000_000), patch.object(
                 retention, 'reclaim_page') as reclaim:

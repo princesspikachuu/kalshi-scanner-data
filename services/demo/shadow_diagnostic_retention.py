@@ -11,8 +11,9 @@ import signal
 import sys
 import time
 import psycopg
+from datetime import datetime
 from threading import Event
-from uuid import uuid4
+from uuid import uuid4, UUID
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -47,6 +48,54 @@ SOURCE_PAGE = f"""SELECT {FIELDS} FROM research_job
     ORDER BY idempotency_key"""
 
 RETENTION_LEASE_KEY = 723741933
+RAW_CURSOR = 'raw_eligible_after'
+# Literal predicates let prepared plans prove the existing partial index is
+# applicable. Do not filter protected history and only then apply LIMIT.
+RAW_ELIGIBLE_PAGE = f"""SELECT {FIELDS} FROM research_job
+    WHERE asset='crypto' AND status='succeeded'
+      AND created_at<to_timestamp(%s) AND NOT(progress ? 'archive')
+      AND idempotency_key>'demo/shadow/event/'
+      AND idempotency_key<'demo/shadow/event/zzzz'
+      AND starts_with(idempotency_key,'demo/shadow/event/')
+      AND progress->>'event' IN (
+        'FAVORITE_STAT_DECISION', 'FAVORITE_ENTRY_DECISION',
+        'FAVORITE_REPEAT_OPPORTUNITY', 'FAVORITE_ENTRY_COHORT',
+        'FAVORITE_TRIAL_QUALITY', 'SCALPER_OBSERVATION_BATCH')
+      {{after}}
+    ORDER BY created_at,research_job.id LIMIT %s"""
+
+
+def select_raw_page(pool, after, *, now, age_hours=24, page_size=100):
+    """Page eligible raw diagnostics through the verified existing index.
+
+    A timestamp/UUID cursor handles equal timestamps without duplicates in
+    preview and advances only after verified reclaim in execute mode.
+    """
+    if type(page_size) is not int or not 1 <= page_size <= 100:
+        raise ValueError('Invalid bounded raw retention page')
+    if type(age_hours) is not int or not 24 <= age_hours <= 8760:
+        raise ValueError('Retention must preserve at least 24 hours')
+    if after is not None:
+        if (not isinstance(after, tuple) or len(after) != 2
+                or not isinstance(after[0], datetime) or after[0].tzinfo is None
+                or not isinstance(after[1], str) or str(UUID(after[1])) != after[1]):
+            raise ValueError('Invalid raw retention cursor')
+    clause = 'AND (created_at,research_job.id)>(%s::timestamptz,%s::uuid)' if after else ''
+    args = (now-age_hours*3600, *(after or ()), page_size)
+    with pool.connection() as c:
+        with c.transaction():
+            c.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+            c.execute('SET LOCAL statement_timeout=5000')
+            c.execute('SET LOCAL lock_timeout=1000')
+            index = c.execute("""SELECT indisvalid,indisready FROM pg_index
+                WHERE indexrelid=to_regclass('public.research_job_shadow_archive_events_v2')""").fetchone()
+            if not index or index['indisvalid'] is not True or index['indisready'] is not True:
+                raise RuntimeError('Optimized shadow archive index is missing or invalid')
+            rows = c.execute(RAW_ELIGIBLE_PAGE.format(after=clause), args).fetchall()
+            complete = len(rows) < page_size
+            if complete:
+                assert_no_hidden_prefix_keys(c, [PREFIX], bounded=True)
+    return rows, (None if complete else (rows[-1]['created_at'], rows[-1]['id'])), len(rows), complete
 
 
 def validate_held_worker(env):
@@ -184,16 +233,23 @@ def cycle(pool, objects, cursors, *, now, capacity_gb, execute=False,
             if stopped():
                 return report
             safety_check()
-            rows, after, scanned, complete = select_page(
-                pool, prefix, cursors.get(prefix, prefix), now=now,
-                age_hours=age_hours, page_size=raw_page_size if prefix == PREFIX else packed_page_size)
+            if prefix == PREFIX:
+                cursor_key = RAW_CURSOR
+                rows, after, scanned, complete = select_raw_page(
+                    pool, cursors.get(cursor_key), now=now, age_hours=age_hours,
+                    page_size=raw_page_size)
+            else:
+                cursor_key = prefix
+                rows, after, scanned, complete = select_page(
+                    pool, prefix, cursors.get(prefix, prefix), now=now,
+                    age_hours=age_hours, page_size=packed_page_size)
             if execute:
                 result = reclaim_page(pool, objects, rows, prefix, now,
                                       safety_check=safety_check)
                 for key, value in result.items():
                     report[key] += value
             # Never advance on archive failure, bad readback or SQL conflict.
-            cursors[prefix] = after
+            cursors[cursor_key] = after
             report['scanned_rows'] += scanned
             report['eligible_rows'] += len(rows)
             report['completed_passes'] += int(complete)
