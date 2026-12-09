@@ -33,12 +33,14 @@ def is_authorized(env, settings):
     return True
 
 
-def inspect(*, tempdir=tempfile.gettempdir, disk_usage=shutil.disk_usage, statvfs=os.statvfs):
+def inspect(*, tempdir=tempfile.gettempdir, disk_usage=shutil.disk_usage, statvfs=getattr(os, 'statvfs', None)):
     """Check available bytes in the directory used by TemporaryFile.
 
     statvfs f_bavail is the unprivileged-process allowance, while disk_usage
     free may not include per-user quotas. Use the smaller available value.
     """
+    if statvfs is None:
+        raise NotImplementedError('Filesystem quota audit unavailable on this platform')
     directory=tempdir()
     usage=disk_usage(directory)
     mount=statvfs(directory)
